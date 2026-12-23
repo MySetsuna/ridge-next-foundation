@@ -2656,6 +2656,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "ridge-compat-probe"
+version = "0.1.0"
+dependencies = [
+ "zgx",
+ "zgx-desktop",
+]
+
+[[package]]
 name = "ridge-core"
 version = "0.1.0"
 

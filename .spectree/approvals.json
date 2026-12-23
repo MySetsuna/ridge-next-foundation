@@ -8,5 +8,10 @@
     "changeId": "CHG-002",
     "specHash": "6b6e4850271d021a92a90db464b5bee3de861e6b52521a56cd5c14d1d3ab6170",
     "approvedAt": "2026-12-23T04:04:06.650Z"
+  },
+  {
+    "changeId": "CHG-003",
+    "specHash": "ee3ed49c56d3ea5cccffc58746a3074d72e6dba8c631294f924eea93f0c0a0aa",
+    "approvedAt": "2026-12-23T05:56:39.245Z"
   }
 ]

@@ -1,0 +1,11 @@
+[package]
+name = "ridge-compat-probe"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+# M00.2 validation: compile the same local zgx main path dependencies as the app.
+zgx = { path = "../../../zgx/crates/zgx" }
+zgx-desktop = { path = "../../../zgx/crates/zgx-desktop" }

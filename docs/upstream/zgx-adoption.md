@@ -36,3 +36,7 @@ Never upstream private protocol details, credentials or business logic.
 | zgx-desktop | local main @ `09144063fa55` (0.4.1) | none | TBD | 2027-01-15 |
 
 Upgrade all zgx crates together; read changelog; build/test Windows, macOS, Linux; test IME/accessibility/terminal; compare performance.
+
+## M00.2 observed issues (2026-12-23, Windows 10 22H2, local main @ `09144063fa55`)
+- Live display scale change (100% -> 150%) reports the new window DPI (144, per-monitor aware) but does not resize the existing window's physical client or update its logical viewport; reproduced with zgx's own `dpi_transition` example. Needs a minimal upstream reproduction before 125/150/200% can be marked PASS. See `docs/development/windows-zgx-compat.md`.
+- Automated input requires exclusive foreground; another application taking focus makes TSF/SendInput probes stop rather than type elsewhere.

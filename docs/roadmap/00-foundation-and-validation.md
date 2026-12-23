@@ -10,6 +10,8 @@ Status (2026-12-23): Git initialized on `main`; `cargo fmt --all -- --check`, `c
 ## M00.2 zgx compatibility
 Windows first: native launch/close/resize/DPI/focus/shortcuts/clipboard/dialogs; Chinese IME composition/commit; accessibility and keyboard navigation. Ridge currently builds against the adjacent local `main` checkout; record the observed commit and crates.io vs repository-main differences. No silent patches.
 
+Status (2026-12-23): probe `apps/ridge-compat-probe` and `scripts/windows-zgx-compat.ps1` pass on Windows at 100% DPI (launch, focus, text entry, Ctrl+K, clipboard ASCII/Unicode, Tab, resize, semantics, close). Microsoft Pinyin commits through both TSF and IMM32 (`windows_tsf_chinese_smoke.py`). Live display scale transition to 150% updates DPI to 144 but does not resize existing windows; reproduced with zgx's own `dpi_transition` example and recorded in the zgx adoption ledger. Details and remaining manual checks: `docs/development/windows-zgx-compat.md`.
+
 ## M00.3 Workspace spike
 Prototype sidebar, tabs, split panes, Dock drag/reorder, modal, command palette, focus restoration and versioned layout persistence.
 
