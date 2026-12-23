@@ -7,6 +7,7 @@ members = [
     "apps/ridge-terminal-spike",
     "crates/ridge-core",
     "crates/ridge-terminal-model",
+    "crates/ridge-ui",
 ]
 default-members = [
     "apps/ridge-desktop",
@@ -15,6 +16,7 @@ default-members = [
     "apps/ridge-terminal-spike",
     "crates/ridge-core",
     "crates/ridge-terminal-model",
+    "crates/ridge-ui",
 ]
 
 [workspace.package]
@@ -26,6 +28,9 @@ rust-version = "1.95"
 [workspace.dependencies]
 ridge-core = { path = "crates/ridge-core" }
 ridge-terminal-model = { path = "crates/ridge-terminal-model" }
+ridge-ui = { path = "crates/ridge-ui" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 
 [profile.dev]
 opt-level = 1

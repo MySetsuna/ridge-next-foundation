@@ -1,0 +1,10 @@
+[package]
+name = "ridge-ui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Ridge design tokens. Dependency-free by design: presentation widgets live behind the UI adapter boundary, so token/data definitions never take a zgx dependency."
+
+[dependencies]
+# Intentionally empty: tokens are plain data (docs/design/design-system.md).

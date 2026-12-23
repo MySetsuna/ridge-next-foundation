@@ -2722,6 +2722,10 @@ dependencies = [
 [[package]]
 name = "ridge-core"
 version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
 
 [[package]]
 name = "ridge-desktop"
@@ -2744,6 +2748,10 @@ dependencies = [
  "zgx-desktop",
  "zgx-terminal",
 ]
+
+[[package]]
+name = "ridge-ui"
+version = "0.1.0"
 
 [[package]]
 name = "ridge-workspace-spike"
