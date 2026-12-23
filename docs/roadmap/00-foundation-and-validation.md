@@ -1,6 +1,6 @@
 # M00 — Foundation and validation
 
-Status: In progress. M00.1 local baseline complete 2026-12-23; remote GitHub main protection pending. This document does not authorize production feature changes.
+Status: In progress. M00.1–M00.5 validation work completed 2026-12-23 (baseline, zgx compatibility, workspace spike, terminal spike, performance comparison); exit gate partially met — see below. This document does not authorize production feature changes.
 
 ## M00.1 Repository baseline
 Initialize Git, protect main, run fmt/clippy/check/test, record exact toolchain and dependencies, connect SpecTree.
@@ -25,13 +25,15 @@ Status (2026-12-23): zgx's engine-drawn terminal (`zgx-desktop/terminal`, `zgx-t
 ## M00.5 Performance and decision
 Compare same workloads against existing Ridge-term; measure CPU/GPU/memory/frame pacing/throughput/input latency. Update ADR-0001 to Accepted or Rejected.
 
+Status (2026-12-23): `bench/ridge-engine-bench` (own workspace, path deps on the read-only old checkout and local zgx) feeds one deterministic8 MiB VT stream to both engines: old `ridge-term` median 2.9 MB/s vs zgx/alacritty 127.1 MB/s (~44x,33–48x across runs), old engine churns ~566 MiB of allocations vs 19 MiB. `scripts/windows-term-benchmark.ps1` measures the terminal spike at 7.3% of one core / 127 MiB peak RSS during a 50k-line flood, frame pacing p50 16.8 ms / p95 33.4 ms (60 Hz, outliers logged) and input latency median 20.8 ms. Old Ridge's runtime (Tauri + WASM terminal) and GPU time were not measured — recorded as gaps. ADR-0001 updated to **Accepted** with conditions (release pin before ship). Details: `docs/development/term-benchmark.md`.
+
 ## Exit gate
-- [ ] Windows app launches reliably
-- [ ] Chinese IME works
-- [ ] Dock/split/focus feasible
-- [ ] Real PTY terminal passes agreed minimum matrix
-- [ ] Dependency strategy reproducible
-- [ ] Performance measured
+- [x] Windows app launches reliably
+- [x] Chinese IME works
+- [x] Dock/split/focus feasible
+- [ ] Real PTY terminal passes agreed minimum matrix (ConPTY, resize, sustained output and the OSC 52 byte path pass; VT corpus, selection, IME, mouse reporting and remote ordering remain NOT TESTED in `docs/terminal/capability-matrix.md`)
+- [ ] Dependency strategy reproducible (local zgx `main` @ `09144063fa55` recorded and daily-updated; a published-release or full-SHA pin is still required before release)
+- [x] Performance measured
 - [ ] Architecture and migration plan reviewed
 
 No old Ridge production migration, Kernel/Remote rewrite, ACP/Communion redesign, deletion of WebGPU code, or release actions in M00.

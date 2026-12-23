@@ -1,6 +1,6 @@
 # ADR-0001: zgx as native GUI
 
-- Status: Proposed — validation required
+- Status: Accepted (M00.5 validation on 2026-12-23; release pin still required)
 - Date: 2026-12-23
 
 ## Context
@@ -20,3 +20,30 @@ Fine-grained retained UI and integrated text/layout/GPU foundation, balanced aga
 
 ## Revisit if
 Critical Ridge features require invasive fork changes, Windows reliability is inadequate, maintenance cost becomes disproportionate, or measured performance misses targets.
+
+## M00.5 validation result (2026-12-23)
+
+Evidence in `docs/development/term-benchmark.md` (commands:
+`cargo run --release --manifest-path bench/ridge-engine-bench/Cargo.toml`,
+`pwsh -File scripts/windows-term-benchmark.ps1 -WithFramepace -WithLatency`):
+
+- **Engine throughput**: the same8 MiB VT stream through old `ridge-term` vs the
+  zgx/alacritty engine — median 2.9 MB/s vs 127.1 MB/s (**~44x**, observed
+  33–48x across runs), with the old engine allocating ~566 MiB cumulatively vs
+  19 MiB (peak 9.7 MiB vs 18.8 MiB).
+- **Runtime**: `ridge-terminal-spike` during a 50,000-line flood — 7.3% of one
+  core, peak RSS 127 MiB / private 147 MiB, zero unresponsive samples, clean
+  exit 0.
+- **Frame pacing**: 60 Hz display, p50 16.8 ms (one refresh), p95 33.4 ms
+  (matches the workload's own ~33 ms cadence); multi-second p99/max outliers
+  are unexplained and remain a follow-up item.
+- **Input latency**: keystroke → composed screen pixels, median 20.8 ms, p90
+  29.5 ms (GDI read-back; scan-out adds up to one refresh).
+
+Decision: **Accepted** — zgx stays the primary native GUI. Conditions carried
+forward: pin all zgx crates to one published release or full Git SHA before
+release (local `main` remains a moving development line); treat the old
+engine's allocation churn, the frame-pacing outliers and the unmeasured GPU
+time/old-runtime comparison as open items; keep zgx types out of domain and
+runtime crates. Revisit if a later measurement or platform gap fails the
+conditions above.

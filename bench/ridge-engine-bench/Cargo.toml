@@ -1,0 +1,20 @@
+[package]
+name = "ridge-engine-bench"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "M00.5: the same VT byte stream through the old Ridge-term engine and the zgx/alacritty engine"
+
+# Benchmark-only crate: its own workspace so the Ridge Next workspace never
+# takes a dependency on the adjacent old-Ridge checkout, and `cargo test
+# --workspace` in the main repo never builds it.
+[workspace]
+
+[dependencies]
+# The existing Ridge-term engine, read-only reference from ../ridge.
+ridge-term = { path = "../../../ridge/packages/ridge-term", default-features = false }
+# The engine zgx draws terminals with (Session::replay feeds bytes with no PTY).
+zgx-terminal = { path = "../../../zgx/crates/zgx-terminal" }
+
+[profile.release]
+opt-level = 3

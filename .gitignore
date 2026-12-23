@@ -1,4 +1,5 @@
 /target
+/bench/ridge-engine-bench/target/
 /dist
 /artifacts
 *.log

@@ -23,5 +23,10 @@
     "changeId": "CHG-005",
     "specHash": "b831be76a4ca2339d4c7e106e795f1507ad35e41b8928c264aa6f89dcb537ed0",
     "approvedAt": "2026-12-23T06:48:39.138Z"
+  },
+  {
+    "changeId": "CHG-006",
+    "specHash": "d95d2d67f24b5b37db17f430d3f515460619031538058cb4eef11687014d0107",
+    "approvedAt": "2026-12-23T07:13:01.028Z"
   }
 ]
