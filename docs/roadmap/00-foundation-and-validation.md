@@ -1,6 +1,6 @@
 # M00 — Foundation and validation
 
-Status: In progress. M00.1–M00.5 validation work completed 2026-12-23 (baseline, zgx compatibility, workspace spike, terminal spike, performance comparison), plus the agreed PTY minimum matrix: **3 PASS, mouse reporting DEFERRED (Windows 10 ConPTY strips the program's mouse DECSETs — platform limitation, zeronsh/zgx#3633 closed after corrected diagnosis)**. Exit gate partially met — see below; the architecture review package is ready at `docs/reviews/m00-architecture-review.md`. This document does not authorize production feature changes.
+Status: In progress. M00.1–M00.5 validation work completed 2026-12-23 (baseline, zgx compatibility, workspace spike, terminal spike, performance comparison), plus the agreed PTY minimum matrix: **4/4 PASS — mouse reporting passes by shipping Windows Terminal's `conpty.dll` + `OpenConsole.exe` (Windows 10 inbox ConPTY alone strips the program's mouse DECSETs; zeronsh/zgx#3633 closed as platform limitation, fix path recorded)**. Exit gate partially met — see below; the architecture review package is ready at `docs/reviews/m00-architecture-review.md`. This document does not authorize production feature changes.
 
 ## M00.1 Repository baseline
 Initialize Git, protect main, run fmt/clippy/check/test, record exact toolchain and dependencies, connect SpecTree.
@@ -31,7 +31,7 @@ Status (2026-12-23): `bench/ridge-engine-bench` (own workspace, path deps on the
 - [x] Windows app launches reliably
 - [x] Chinese IME works
 - [x] Dock/split/focus feasible
-- [ ] Real PTY terminal passes agreed minimum matrix (agreed minimum = VT corpus, selection/copy, mouse reporting, CJK: **3 PASS, mouse reporting DEFERRED — Windows 10 ConPTY strips `ESC[?1000h`/`?1006h`, a platform limitation; zeronsh/zgx#3633 closed with corrected diagnosis. Re-test on Windows 11 or with an accepted workaround; see `docs/terminal/capability-matrix.md`**)
+- [x] Real PTY terminal passes agreed minimum matrix (agreed minimum = VT corpus, selection/copy, mouse reporting, CJK: **4/4 PASS.** Mouse reporting needs Windows Terminal's `conpty.dll` + `OpenConsole.exe` beside the executable or on `PATH` on Windows 10 — the inbox ConPTY strips `ESC[?1000h`/`?1006h`; Windows 11 needs nothing. Evidence: `docs/terminal/capability-matrix.md`, `docs/development/terminal-spike.md`)
 - [ ] Dependency strategy reproducible (local zgx `main` @ `09144063fa55` recorded and daily-updated; a published-release or full-SHA pin is still required before release — decision2026-12-23: keep local `main` until release pinning)
 - [x] Performance measured
 - [ ] Architecture and migration plan reviewed (package ready: `docs/reviews/m00-architecture-review.md` — materials, decisions D1–D6 and open items; record the outcome there)

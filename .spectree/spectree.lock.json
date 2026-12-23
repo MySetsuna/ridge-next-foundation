@@ -1,29 +1,29 @@
 {
   "version": 1,
-  "changeId": "CHG-010",
-  "specHash": "be5474055d9aa2881277190fcfbbb316037a143d727205921f530c8611497b11",
+  "changeId": "CHG-012",
+  "specHash": "b235512dfcdc30ce6d6968c9f672bf38d260a772493c17b441f92f2d37535e58",
   "units": [
     {
-      "id": "L2-PRODUCT-DESIGN-001",
+      "id": "L2-PTY-MATRIX-004",
       "level": "L2",
-      "nodeHash": "85f80a24ff6d0b3fdccd2289867284cc4f19bcf6ef7bf07aef9cf968d4a6d9e2",
+      "nodeHash": "3b4478ec7e769da9ec52c01884ac70843e764748a594350318cae312328d4581",
       "codeTargets": [
-        "docs/design/README.md",
-        "docs/design/product-ux.md",
-        "docs/design/design-system.md",
-        "docs/development/design-system.md",
-        "docs/roadmap/01-product-shell.md"
+        "scripts/windows-terminal-matrix.ps1",
+        "docs/development/terminal-spike.md",
+        "docs/terminal/capability-matrix.md",
+        "docs/upstream/zgx-adoption.md",
+        "docs/roadmap/00-foundation-and-validation.md"
       ],
       "testTargets": [],
       "status": "DRAFT"
     }
   ],
   "allowedPaths": [
-    "docs/design/README.md",
-    "docs/design/design-system.md",
-    "docs/design/product-ux.md",
-    "docs/development/design-system.md",
-    "docs/roadmap/01-product-shell.md"
+    "docs/development/terminal-spike.md",
+    "docs/roadmap/00-foundation-and-validation.md",
+    "docs/terminal/capability-matrix.md",
+    "docs/upstream/zgx-adoption.md",
+    "scripts/windows-terminal-matrix.ps1"
   ],
   "testCommand": [
     "cargo",
@@ -58,8 +58,9 @@
     "changes/CHG-007.md": "8965f9c01e129b0ba49f6b57c0b86acfa114e441518579fecaa67a750d13760a",
     "changes/CHG-008.md": "cf7f28816cd55631e42130bd2fb9ef93be53404b9daa07665f9c8936d261a03f",
     "changes/CHG-009.md": "6cb13a999c48dc5fe048898a4b1f6c6e4e84e6973e0571d9367866d80d900696",
-    "changes/CHG-010.md": "c53ac793d1302cf1988d77d207652f4afee79b2cf5f9d9c5f298c98b812c6645",
+    "changes/CHG-010.md": "9491054f9cf3778d76dbe50b9f6035da6cb055f1901bec802269d0188b4a27f8",
     "changes/CHG-011.md": "544239c7e2c1874e37f7875871d9f0b9538887271b932d95640dd8742c0604d6",
+    "changes/CHG-012.md": "57e52916756a3707a4b3ef1fd3eb1821df3663c79d7b7e5392977c78b7733ce6",
     "crates/ridge-core/Cargo.toml": "5b32ec6c03a91c2d78d0952f564701380c3a5ca818b1b2bf29cd0a8f997f6617",
     "crates/ridge-core/src/events.rs": "59ef80d9276504e1e659a89687aabfb1b6823f4af031fb04747bca2e35d0a195",
     "crates/ridge-core/src/identity.rs": "4e200051b3f2444c76f7bd83fd9cbff8946d2ddd59dc56d9d47452662ef1b461",
@@ -78,25 +79,25 @@
     "docs/development/build-and-test.md": "8905c4d9fb2c510c8d80723bf9cea0a077c83fe3150e07cd660ce41a99d43aad",
     "docs/development/design-system.md": "919e50c0c2cb727f4513394aaad120165e9d129d76a98f8184de56b051747d26",
     "docs/development/term-benchmark.md": "bf2b55780c93c8e9d0cd177433bd5fe5c711d741cfd570f7c4dcff7b2f1f452d",
-    "docs/development/terminal-spike.md": "9cfdde4d105cec6ce0acc9fd92e0ac94ab54dcdebc0855cb7c3a540a2ccd281f",
+    "docs/development/terminal-spike.md": "ade9fb31367cf759cab826280ba4a9c77c80351df6b1ef12d755df5f7d7527d3",
     "docs/development/windows-zgx-compat.md": "c00e719e5069a1ac14309459c47fe4ca6d46e601b1eb73ce1b2b506b5f967935",
     "docs/development/workspace-spike.md": "a4134e232a0bafc43cfeb4b2b6bfebf82d604eb02a3da1f5469bf981a38b8858",
     "docs/governance/change-template.md": "55608db582cac18c4160fa45369af57b491433e3526ef537895fd491ef3cefbe",
     "docs/governance/README.md": "0e59803a7871a8bade3dbe24c27b187bb237003e92a2bacbd0923d2f0d94b0ec",
     "docs/reviews/m00-architecture-review.md": "a4da8de3b0c964fb9b4b7cf997cae2d6a5f49cd986ea9043aa0ddcd073ec192e",
-    "docs/roadmap/00-foundation-and-validation.md": "1b332eb0233865990a1039a5af7785bb1f7b62cdbeb89269573a7e3f856d3bcf",
+    "docs/roadmap/00-foundation-and-validation.md": "7ee4052db942c1ff054a288b3cc829bf5ba18b29a5588e75c12ee4311db66db0",
     "docs/roadmap/01-product-shell.md": "6821871d634c214fff39607a701bbf575088251cc695f3a1ebef54d5e2c5b4b1",
     "docs/roadmap/02-terminal.md": "ffab6237b731d630d81f98c9e208a4ef1d389e465bcb5a07e80698d3e948baf7",
     "docs/roadmap/03-communication.md": "2dbd0cc624e9e6043561cc5960b10acdb6a975d01132b0b67a29877eb6e9bc87",
-    "docs/terminal/capability-matrix.md": "5f9c064f038eff4d38265ef1d4d1f99c6378ba93d890783496d31c9242eac855",
-    "docs/upstream/zgx-adoption.md": "58a3463860876da11e205098178488927556e45452f471dde7629323f5c76262",
+    "docs/terminal/capability-matrix.md": "16706e1fe8988ef7a63f4d714a16c667f2173ca9677efec8089e66f84d63c370",
+    "docs/upstream/zgx-adoption.md": "19ddc6c371cbc3e1a46f4d640db0567e1586d7c1b39fc6740ed95d4a7b231e1b",
     "LICENSE": "1da15bc1c37ade939d836ae958f77fcc2041b50b4c2e1e99950ccc1550769336",
     "opencode.json": "a3a9064e2148ae1bcb77ed96f8794605dd57057bff6c6ac62cf353a5dd60cc89",
     "README.md": "400f4471d28fa788749db5b31ea5a13981cae59d1c0ef8d6980ffbd1b24c9dd3",
     "rust-toolchain.toml": "3e18e70208ee460635e239a91c142cf67371feafb718b05617ff06f388bf96df",
     "rustfmt.toml": "3b655e03a7c313a9d7e0a1973f446b16ce622bd3e31265004aae76e9f388dcdb",
     "scripts/windows-term-benchmark.ps1": "61ff532af6db966c859e34f0ba3f873dc0632643ac6c08cf3f9c83792aafdb41",
-    "scripts/windows-terminal-matrix.ps1": "3b312d7c4579641c3eb2b626a19aa6061b871131f1229aa18ef7a9d74e12504f",
+    "scripts/windows-terminal-matrix.ps1": "ad532bc29fe50d9ea570c7d2291ae79aed02a1d1b6d4d97d5cefdbacac33ad58",
     "scripts/windows-terminal-spike.ps1": "f88ce38e547ff84d6145bb108a49df9d47c0fc60695f53cccaf2d26df236735a",
     "scripts/windows-workspace-spike.ps1": "eb10ebe57c597beda6ae04d4f9fde46ccaf83bd8bf20d94f011450d8f38db38b",
     "scripts/windows-zgx-compat.ps1": "31d51378e96d44dfb1e35ae1f57e2d6dbc9a882b8b7fd350a5c2e981a5bd2adc",
@@ -107,12 +108,13 @@
     "specs/l2-pty-matrix-001.md": "91701645caba4de0a7dc70cc3eec81b47d94498797d07c0e883b224d635b4b96",
     "specs/l2-pty-matrix-002.md": "e63bb8e0a7a4f3d997f7394642a40f7efd8e22604b04ab2e1a31669d79f587ca",
     "specs/l2-pty-matrix-003.md": "189d2c566de59ea08428ad2dacd7fdd1fecba66bec4c378a49045db6602e30d5",
+    "specs/l2-pty-matrix-004.md": "3d8b67492ef1bbbee4f0b0574677bcf207cba0b795bd6bac350f21a1fa36ada9",
     "specs/l2-review-001.md": "49a590d67538adc659ff57aa1b9f49c89a2f8b713996995cef700a3587451c1e",
     "specs/l2-terminal-spike-001.md": "863b4b4488588db9b44b3f3a8af7a00fca75d8a92c8546bd5ad3b94979282779",
     "specs/l2-workspace-spike-001.md": "f423eecbd6b59f648c54d63fc1246599ab84f3d3c30a2a93321b1bf18c77f034",
     "specs/l2-zgx-compat-001.md": "ef6e102075f218f903897af2519528b0556a85a34a08a642ac5a5f9d33daef8a",
     "specs/project.md": "f3552fd03e092f4e41c2c7c89cd1b9daf79468283df043a51ea06123eed022f5"
   },
-  "buildId": "BUILD-606672dfc043",
-  "manifestHash": "606672dfc043973ddd5b02ba3dc52fbdeb45dcf2ec57de12e66531837488da2f"
+  "buildId": "BUILD-61f09c75d0b4",
+  "manifestHash": "61f09c75d0b4937a9af7fc6732266ece689fc2d3acacac5c961f00a4980191ef"
 }

@@ -18,11 +18,27 @@ pointer/keyboard briefly and writes the clipboard.
 param(
     [string]$Spike = (Join-Path $PSScriptRoot '..\target\debug\ridge-terminal-spike.exe'),
     [string]$OutDir = (Join-Path ([System.IO.Path]::GetTempPath()) 'ridge-terminal-matrix'),
+    # Directory holding Windows Terminal's conpty.dll + OpenConsole.exe (from
+    # the Microsoft.Windows.Console.ConPTY package). Prepended to PATH for the
+    # spike processes: without it Windows 10's inbox ConPTY strips the
+    # program's mouse DECSETs and Part B can only report DEFERRED. Windows 11
+    # does not need it (its inbox ConPTY forwards them).
+    [string]$ConptyDir = '',
     [int]$TimeoutSeconds = 60
 )
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
+
+$originalPath = $env:PATH
+if ($ConptyDir) {
+    if (-not (Test-Path -LiteralPath (Join-Path $ConptyDir 'conpty.dll'))) {
+        throw "ConptyDir must contain conpty.dll: $ConptyDir"
+    }
+    $ConptyDir = (Resolve-Path -LiteralPath $ConptyDir).Path
+    $env:PATH = "$ConptyDir;$env:PATH"
+    Write-Host "RUNTIME conpty: Windows Terminal conpty.dll active from $ConptyDir"
+}
 
 if (-not (Test-Path -LiteralPath $Spike)) {
     throw "Spike binary not found: $Spike. Run: cargo build -p ridge-terminal-spike"
@@ -333,7 +349,8 @@ try {
     Assert-True ([MatrixWin32]::GetForegroundWindow() -eq $sessionB.Hwnd) 'spike lost the foreground at click time'
     Wait-Until { Test-Path -LiteralPath $reportPath } 'mouse bytes back through the PTY' 10
     $line = (Get-Content -LiteralPath $reportPath -Raw).Trim()
-    Assert-True ($line -match '1b 5b 4d') "expected an X10 ESC [ M report, got: '$line'"
+    $isReport = ($line -match '1b 5b 4d') -or ($line -match '1b 5b 3c')
+    Assert-True $isReport "expected an X10 (ESC [ M) or SGR (ESC [ <) mouse report, got: '$line'"
     Write-Host "RUNTIME mouse: click returned through ConPTY as '$line'"
 }
 catch {
@@ -350,8 +367,13 @@ finally {
 if ($exitB -ne 0) { throw "spike B exited with $exitB" }
 Write-Host 'RUNTIME mouse: normal close, exit code 0'
 
+$env:PATH = $originalPath
 if ($mouseFailed) {
-    Write-Host 'DEFERRED: mouse reporting blocked by Windows 10 ConPTY (it strips the program ESC[?1000h/?1006h; zeronsh/zgx#3633 closed as a platform limitation) - selection/copy PASS; the row stays DEFERRED in docs/terminal/capability-matrix.md'
+    if ($ConptyDir) {
+        Write-Host "FAIL: mouse reporting still failing with Windows Terminal conpty.dll from $ConptyDir - selection/copy PASS; see docs/development/terminal-spike.md"
+    } else {
+        Write-Host 'DEFERRED: mouse reporting blocked by Windows 10 inbox ConPTY (it strips the program ESC[?1000h/?1006h; zeronsh/zgx#3633) - rerun with -ConptyDir <dir holding conpty.dll+OpenConsole.exe from Microsoft.Windows.Console.ConPTY>; selection/copy PASS'
+    }
     exit 1
 }
 Write-Host 'PASS: PTY minimum matrix end to end (selection/copy, mouse reporting)'

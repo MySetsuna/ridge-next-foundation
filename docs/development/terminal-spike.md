@@ -123,6 +123,43 @@ ConPTY consumes output DEC private-mode sequences such as `ESC[?1000h`,
 Upstream zeronsh/zgx#3633 was corrected with this diagnosis and **closed as a
 platform limitation**.
 
+### Fix verified: Windows Terminal's conpty.dll (CHG-012)
+
+zgx's vendored `tty/windows/conpty.rs` already prefers **Windows Terminal's
+`conpty.dll`** (`LoadLibraryW("conpty.dll")` in the executable's directory or
+on `PATH`) and falls back to the OS API when it is absent — so Windows 11,
+whose inbox ConPTY forwards the DECSETs (program with VT input enabled), keeps
+working with no files at all. Supplying the DLL fixes Windows 10:
+
+| Run | Result |
+|---|---|
+| Headless `#[ignore]` test, no DLL | times out: `["MARK3"]`, DECSET stripped |
+| Headless test, `conpty.dll` on `PATH` | **PASS**: child receives the complete SGR report `ESC[<0;12;5M` (`1b5b3c303b31323b354d`) |
+| `scripts/windows-terminal-matrix.ps1` (no `-ConptyDir`) | selection PASS; mouse `DEFERRED` (exit 1) |
+| `scripts/windows-terminal-matrix.ps1 -ConptyDir <dir>` | **`PASS: PTY minimum matrix end to end`** — child receives the X10 report `1b 5b 4d`, exit 0 |
+
+Provision the pair (from the `Microsoft.Windows.Console.ConPTY` package in
+microsoft/terminal releases; no binaries are committed to this repo):
+
+```powershell
+$dir = "$env:TEMP\conpty"; New-Item -ItemType Directory -Force $dir | Out-Null
+$url = 'https://github.com/microsoft/terminal/releases/download/v1.25.3551.0/Microsoft.Windows.Console.ConPTY.1.25.261221001.nupkg'
+curl.exe -L -o "$dir\conpty.nupkg" "https://gh-proxy.com/$url"   # github.com asset CDN is slow here
+Copy-Item "$dir\conpty.nupkg" "$dir\conpty.zip"
+Expand-Archive "$dir\conpty.zip" "$dir\x" -Force
+$bin = "$dir\bin"; New-Item -ItemType Directory -Force $bin | Out-Null
+Copy-Item "$dir\x\runtimes\win-x64\native\conpty.dll" $bin
+Copy-Item "$dir\x\build\native\runtimes\x64\OpenConsole.exe" $bin
+pwsh -File scripts/windows-terminal-matrix.ps1 -ConptyDir $bin
+```
+
+(The pair must live in the same directory: `conpty.dll` spawns `OpenConsole.exe`
+beside itself. The loader's `Conpty::hands_on_strings` bonus applies too — WT's
+conpty passes APC/DCS strings, i.e. kitty graphics, that the Windows one drops.)
+
+One transient failure during this validation was foreground contention (the
+machine was in interactive use at the time); the rerun passed.
+
 ### Keyboard / IME observations (extra)
 
 - Programmatic `RIDGE_TERM_INPUT='abc\r'` reaches the child: `LINE abc` —

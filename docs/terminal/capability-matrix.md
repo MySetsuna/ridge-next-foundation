@@ -11,13 +11,14 @@ on top of the already-passing ConPTY / resize / sustained-output rows.
 |---|---|---|
 | VT corpus (SGR, cursor, modes) | PASS | `apps/ridge-terminal-spike/tests/vt_corpus.rs` (6 tests) + upstream `zgx-terminal` suite |
 | Selection / copy | PASS | `scripts/windows-terminal-matrix.ps1`: drag over `RIDGE_SELECT_OK` + Ctrl+C puts it on the native clipboard |
-| Mouse reporting (end to end) | **DEFERRED (platform)** | `scripts/windows-terminal-matrix.ps1` Part B cannot pass on Windows 10: ConPTY consumes the program's `ESC[?1000h`/`?1006h`, so the terminal never learns reporting is wanted. zgx's view and mode gating are correct; forcing the send is unsafe (conhost does not filter inbound reports by client mode). Upstream zeronsh/zgx#3633 corrected and closed as a platform limitation |
+| Mouse reporting (end to end) | **PASS (with WT conpty.dll)** | `scripts/windows-terminal-matrix.ps1 -ConptyDir <dir>`: child receives the X10 report `MOUSE 1b 5b 4d`, full run `PASS ... exit 0`. Without the DLL the same run reports DEFERRED (exit 1): Windows 10's inbox ConPTY strips the program's `ESC[?1000h`/`?1006h`, so zgx never sees the mode. Fix = ship Windows Terminal's `conpty.dll` + `OpenConsole.exe` (zgx's loader already prefers them; Windows 11 needs nothing). Attribution and provisioning: `docs/development/terminal-spike.md`; zeronsh/zgx#3633 closed as platform limitation |
 | CJK | PASS | `vt_corpus.rs`: `中` takes two cells (`WIDE_CHAR` + `WIDE_CHAR_SPACER`), next character lands at column 2 |
 
-**Minimum matrix result:3 PASS,1 DEFERRED (platform-blocked) — the exit-gate
-item `Real PTY terminal passes agreed minimum matrix` stays unchecked until a
-platform where ConPTY forwards mouse DECSETs (or an accepted workaround)
-makes the fourth row pass.**
+**Minimum matrix result:4/4 PASS — the fourth row needs Windows Terminal's
+`conpty.dll` + `OpenConsole.exe` beside the executable or on `PATH` (the box
+below documents it); with only the Windows 10 inbox ConPTY it reports DEFERRED.
+With that condition met, the exit-gate item `Real PTY terminal passes agreed
+minimum matrix` can be checked.**
 
 ## Full matrix
 
@@ -29,7 +30,7 @@ makes the fourth row pass.**
 | Resize/reflow | PASS | NOT TESTED | NOT TESTED | `scripts/windows-terminal-spike.ps1`: native resize changed the grid 123x25 -> 152x30 |
 | CJK/combining/emoji | PASS | NOT TESTED | NOT TESTED | `vt_corpus.rs` wide-cell assertions; OSC 52 CJK payload survives ConPTY (`RIDGE_TERM_OK 你好`). Glyph rasterization itself not asserted |
 | Selection/copy | PASS | NOT TESTED | NOT TESTED | `scripts/windows-terminal-matrix.ps1`: mouse drag + Ctrl+C -> native clipboard |
-| Mouse reporting | **DEFERRED (platform)** | NOT TESTED | NOT TESTED | Windows 10 ConPTY strips the program's `ESC[?1000h`/`?1006h`, so the view never sees the mode; engine encoding passes upstream and the view's gating is correct (headless dispatch test). Forced sends are unsafe: conhost delivers inbound report payloads even to clients that never asked. zeronsh/zgx#3633 closed as platform limitation |
+| Mouse reporting | **PASS (Win10 with WT conpty.dll)** | NOT TESTED | NOT TESTED | `-ConptyDir` run receives the X10 report (`1b 5b 4d`), exit 0; inbox ConPTY alone = DEFERRED (strips `ESC[?1000h`/`?1006h`; zeronsh/zgx#3633 closed as platform limitation). Windows 11's inbox ConPTY forwards them (VT input enabled), so no files needed. See `docs/development/terminal-spike.md` |
 | IME | NOT TESTED | NOT TESTED | NOT TESTED | Terminal IME commit needs a watched manual run. Observed: with Microsoft Pinyin composing, keystrokes stay in the preedit and never reach the program; with the US layout keys arrive (`LINE abc`) through both TSF and `ZGX_TSF=0` |
 | Kitty keyboard/hyperlinks/search | NOT TESTED | NOT TESTED | NOT TESTED | Outside the M00 minimum |
 | ConPTY/local PTY | PASS | NOT TESTED | NOT TESTED | `scripts/windows-terminal-spike.ps1`: ProcessChanged, clean `Exited { code: 0 }`, `TERM closed ... exited=Some(0)` |
