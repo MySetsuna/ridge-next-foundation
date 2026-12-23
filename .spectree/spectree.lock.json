@@ -1,0 +1,79 @@
+{
+  "version": 1,
+  "changeId": "CHG-002",
+  "specHash": "6b6e4850271d021a92a90db464b5bee3de861e6b52521a56cd5c14d1d3ab6170",
+  "units": [
+    {
+      "id": "L2-BASELINE-001",
+      "level": "L2",
+      "nodeHash": "b8a11ef996610e95ec604ad79701ff7348d8a85e2575041d8927dbf4286a74fa",
+      "codeTargets": [
+        "crates/ridge-core/src/lib.rs",
+        "crates/ridge-core/src/events.rs",
+        "crates/ridge-core/src/identity.rs",
+        "crates/ridge-terminal-model/src/lib.rs",
+        "docs/development/build-and-test.md",
+        "docs/roadmap/00-foundation-and-validation.md"
+      ],
+      "testTargets": [],
+      "status": "DRAFT"
+    }
+  ],
+  "allowedPaths": [
+    "crates/ridge-core/src/events.rs",
+    "crates/ridge-core/src/identity.rs",
+    "crates/ridge-core/src/lib.rs",
+    "crates/ridge-terminal-model/src/lib.rs",
+    "docs/development/build-and-test.md",
+    "docs/roadmap/00-foundation-and-validation.md"
+  ],
+  "testCommand": [
+    "cargo",
+    "test",
+    "--workspace"
+  ],
+  "baseline": {
+    ".gitattributes": "d60f352d0db1404c70afb4bb8b2ca3fd1c610572aa40720e8a0b7baa7885418c",
+    ".github/workflows/ci.yml": "c210e86a086eb6c6d0ebbedbecd09175bd4ee65a369cf20d17dd53677df77739",
+    ".gitignore": "645eaa55287b568a0016f5f82b42d490045bddd02425ccf839cbc79bd5f9ac22",
+    "AGENTS.md": "f075028fc214ace377596103d533f104558c1ce476b51c75f64f743516b85003",
+    "apps/ridge-desktop/Cargo.toml": "c619454c786b0af2448bd1678bb35c8b6d9452491c0f242fc82b1c612c13dc89",
+    "apps/ridge-desktop/src/main.rs": "a35cbb6e790ae534be0fc6b16d0437fe4140526887e3351c662e9e9879af8edb",
+    "Cargo.lock": "019088f22c57a6f22a74a9705f8f56a651f63bcdfba97986a8b87f4eac4e0988",
+    "Cargo.toml": "77f7826a54e184787d22e8686591f59efddba6c75705da8c4e6206146c62e46b",
+    "changes/CHG-001.md": "077325eb4f8a4ca45b51343bb15ae38e88039e3b5b207b6cbc7a22a37aa32ee8",
+    "changes/CHG-002.md": "9763b0f95fd426fa91846416bcb9def3a5eae5ba7d43d10a1da3303df463d263",
+    "crates/ridge-core/Cargo.toml": "5b32ec6c03a91c2d78d0952f564701380c3a5ca818b1b2bf29cd0a8f997f6617",
+    "crates/ridge-core/src/events.rs": "59ef80d9276504e1e659a89687aabfb1b6823f4af031fb04747bca2e35d0a195",
+    "crates/ridge-core/src/identity.rs": "4e200051b3f2444c76f7bd83fd9cbff8946d2ddd59dc56d9d47452662ef1b461",
+    "crates/ridge-core/src/lib.rs": "885896b662bc9d7760ca80da650a973a738be5b183294767248be34a30303f77",
+    "crates/ridge-terminal-model/Cargo.toml": "6b994c49a80ddd3b8e174f3f27d11c0dddfa2451cd6a10c11998e7e839517d0d",
+    "crates/ridge-terminal-model/src/lib.rs": "0c319258ee6c04e931d8bf504e89097bd194d35f1343fd5d973b156cc67a854f",
+    "docs/architecture/system-overview.md": "1b0cc56e5a0b8c89154df15ce2d8f8b22a143711026660430a329c98eb0da5b5",
+    "docs/architecture/terminal-pipeline.md": "80a27e04b5c069fb9830684cc5bcb8f1612572153b2315e6cac568631c2ecec9",
+    "docs/architecture/workspace-layout.md": "2d0cb5e089ef43c90145b9863c77ffa68e19cca113cc7e984d5d2e1e5f78b40e",
+    "docs/decisions/ADR-0001-zgx-as-native-gui.md": "360ac0af1e8152c291407f5f823dee55b4e5a6075d3136ef63e416e9951b08e8",
+    "docs/decisions/ADR-0002-terminal-boundary.md": "d1106ca4465f293928c057589ed1659d0960ca5c5500c763a51590673778ad0f",
+    "docs/decisions/ADR-0003-runtime-authority.md": "afe7d86eedbf8e8af939deda11891894853fd2efdeb6f1bebb520e5b520c5153",
+    "docs/development/build-and-test.md": "8905c4d9fb2c510c8d80723bf9cea0a077c83fe3150e07cd660ce41a99d43aad",
+    "docs/development/design-system.md": "bd8c46fe945fe5e974a9488991ef3a9e34e51c8599436d86e9a324f6f3035ed1",
+    "docs/governance/change-template.md": "55608db582cac18c4160fa45369af57b491433e3526ef537895fd491ef3cefbe",
+    "docs/governance/README.md": "0e59803a7871a8bade3dbe24c27b187bb237003e92a2bacbd0923d2f0d94b0ec",
+    "docs/roadmap/00-foundation-and-validation.md": "1f715f19ce1eec5deb87219df42c754ae61a2392a3c5921cc990a90fb4997508",
+    "docs/roadmap/01-product-shell.md": "fd65fb7f9f171ff9e5fa28200db35c8370c675d23f411fca855245a83a71da47",
+    "docs/roadmap/02-terminal.md": "ffab6237b731d630d81f98c9e208a4ef1d389e465bcb5a07e80698d3e948baf7",
+    "docs/roadmap/03-communication.md": "2dbd0cc624e9e6043561cc5960b10acdb6a975d01132b0b67a29877eb6e9bc87",
+    "docs/terminal/capability-matrix.md": "17bc7df8cc08a3efcac6591462d5c06684e910a4ca6d33b4eb6040ce00f73631",
+    "docs/upstream/zgx-adoption.md": "f443912f28b19da117cdae3aa4d4f9b932453b984b31614e224980c21df419fe",
+    "LICENSE": "1da15bc1c37ade939d836ae958f77fcc2041b50b4c2e1e99950ccc1550769336",
+    "opencode.json": "a3a9064e2148ae1bcb77ed96f8794605dd57057bff6c6ac62cf353a5dd60cc89",
+    "README.md": "400f4471d28fa788749db5b31ea5a13981cae59d1c0ef8d6980ffbd1b24c9dd3",
+    "rust-toolchain.toml": "3e18e70208ee460635e239a91c142cf67371feafb718b05617ff06f388bf96df",
+    "rustfmt.toml": "3b655e03a7c313a9d7e0a1973f446b16ce622bd3e31265004aae76e9f388dcdb",
+    "specs/l2-baseline-001.md": "4f8a3a9e8e506a989fa841ba969e6a4f2a73e4b9a25ba6443fe7c7808b493326",
+    "specs/l2-local-zgx-001.md": "0ebb4b00757201a379afbacd5f889f0d0859b13a18d7eb6d4d06904d16dcdbb5",
+    "specs/project.md": "f3552fd03e092f4e41c2c7c89cd1b9daf79468283df043a51ea06123eed022f5"
+  },
+  "buildId": "BUILD-3e81d86e9048",
+  "manifestHash": "3e81d86e9048fb0279824774b471fd30c89eac846ea1ece49c88e24051551e14"
+}

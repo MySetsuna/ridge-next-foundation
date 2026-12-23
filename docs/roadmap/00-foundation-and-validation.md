@@ -1,0 +1,31 @@
+# M00 — Foundation and validation
+
+Status: In progress. M00.1 local baseline complete 2026-12-23; remote GitHub main protection pending. This document does not authorize production feature changes.
+
+## M00.1 Repository baseline
+Initialize Git, protect main, run fmt/clippy/check/test, record exact toolchain and dependencies, connect SpecTree.
+
+Status (2026-12-23): Git initialized on `main`; `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo check --workspace --all-targets` and `cargo test --workspace` pass; exact toolchain, host and dependency baseline recorded in `docs/development/build-and-test.md`; SpecTree connected and validated. Protecting `main` on GitHub remains pending until the repository is pushed and branch protection is enabled.
+
+## M00.2 zgx compatibility
+Windows first: native launch/close/resize/DPI/focus/shortcuts/clipboard/dialogs; Chinese IME composition/commit; accessibility and keyboard navigation. Ridge currently builds against the adjacent local `main` checkout; record the observed commit and crates.io vs repository-main differences. No silent patches.
+
+## M00.3 Workspace spike
+Prototype sidebar, tabs, split panes, Dock drag/reorder, modal, command palette, focus restoration and versioned layout persistence.
+
+## M00.4 Terminal spike
+Inspect zgx built-in terminal and public customization points. Compare independent engines including Ghostty VT and Alacritty ecosystem. Connect real PTY. Test resize, scrollback, selection, CJK, IME, mouse reporting and sustained output. Keep runtime ownership outside widget.
+
+## M00.5 Performance and decision
+Compare same workloads against existing Ridge-term; measure CPU/GPU/memory/frame pacing/throughput/input latency. Update ADR-0001 to Accepted or Rejected.
+
+## Exit gate
+- [ ] Windows app launches reliably
+- [ ] Chinese IME works
+- [ ] Dock/split/focus feasible
+- [ ] Real PTY terminal passes agreed minimum matrix
+- [ ] Dependency strategy reproducible
+- [ ] Performance measured
+- [ ] Architecture and migration plan reviewed
+
+No old Ridge production migration, Kernel/Remote rewrite, ACP/Communion redesign, deletion of WebGPU code, or release actions in M00.

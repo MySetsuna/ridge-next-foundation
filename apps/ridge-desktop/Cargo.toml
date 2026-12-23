@@ -1,0 +1,12 @@
+[package]
+name = "ridge-desktop"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+[dependencies]
+# M00 development: build against the adjacent local zgx main checkout so
+# framework fixes can be tested without a separate zgx pre-build.
+zgx = { path = "../../../zgx/crates/zgx" }
+zgx-desktop = { path = "../../../zgx/crates/zgx-desktop" }
+ridge-core.workspace = true

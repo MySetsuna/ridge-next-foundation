@@ -1,0 +1,12 @@
+[
+  {
+    "changeId": "CHG-001",
+    "specHash": "8ad25ca352fe700db0177aaed2b02721597665eaa0479ba52e4a44cd17a3d8ee",
+    "approvedAt": "2026-12-23T04:01:39.477Z"
+  },
+  {
+    "changeId": "CHG-002",
+    "specHash": "6b6e4850271d021a92a90db464b5bee3de861e6b52521a56cd5c14d1d3ab6170",
+    "approvedAt": "2026-12-23T04:04:06.650Z"
+  }
+]

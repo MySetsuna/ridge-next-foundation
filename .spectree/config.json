@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "specs": "specs",
+  "changes": "changes",
+  "language": "zh-CN",
+  "testCommand": [
+    "cargo",
+    "test",
+    "--workspace"
+  ],
+  "ignoreFile": ".stcignore",
+  "baselineIgnore": [
+    "docs/archive"
+  ]
+}
