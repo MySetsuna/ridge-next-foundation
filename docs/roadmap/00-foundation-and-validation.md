@@ -15,6 +15,8 @@ Status (2026-12-23): probe `apps/ridge-compat-probe` and `scripts/windows-zgx-co
 ## M00.3 Workspace spike
 Prototype sidebar, tabs, split panes, Dock drag/reorder, modal, command palette, focus restoration and versioned layout persistence.
 
+Status (2026-12-23): `apps/ridge-workspace-spike` prototypes all of the above on the local zgx main integration (dock drag reorder via `keyed` + `on_drag`/`on_drop`, tabs/split via `zgx_components::tabs_with` in an `editor` group, modal focus restore via the zgx modal portal, Ctrl+K `command_palette`, versioned JSON layout load/save). `pwsh -File scripts/windows-workspace-spike.ps1` passes: palette, split, modal focus restore, dock drag reorder, tab close and persistence are automated; tab-between-panes drag and the sidebar toggle command are manual. Details: `docs/development/workspace-spike.md`.
+
 ## M00.4 Terminal spike
 Inspect zgx built-in terminal and public customization points. Compare independent engines including Ghostty VT and Alacritty ecosystem. Connect real PTY. Test resize, scrollback, selection, CJK, IME, mouse reporting and sustained output. Keep runtime ownership outside widget.
 

@@ -1,7 +1,19 @@
 [workspace]
 resolver = "2"
-members = ["apps/ridge-desktop", "apps/ridge-compat-probe", "crates/ridge-core", "crates/ridge-terminal-model"]
-default-members = ["apps/ridge-desktop", "apps/ridge-compat-probe", "crates/ridge-core", "crates/ridge-terminal-model"]
+members = [
+    "apps/ridge-desktop",
+    "apps/ridge-compat-probe",
+    "apps/ridge-workspace-spike",
+    "crates/ridge-core",
+    "crates/ridge-terminal-model",
+]
+default-members = [
+    "apps/ridge-desktop",
+    "apps/ridge-compat-probe",
+    "apps/ridge-workspace-spike",
+    "crates/ridge-core",
+    "crates/ridge-terminal-model",
+]
 
 [workspace.package]
 version = "0.1.0"
