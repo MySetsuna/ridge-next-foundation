@@ -34,12 +34,12 @@ Never upstream private protocol details, credentials or business logic.
 |---|---|---|---|---|
 | zgx | local main @ `09144063fa55` (0.4.1) | none | TBD | 2027-01-15 |
 | zgx-desktop | local main @ `09144063fa55` (0.4.1) | none | TBD | 2027-01-15 |
-| zgx-terminal | local main @ `09144063fa55` (0.4.1) | none | [zeronsh/zgx#3633](https://github.com/zeronsh/zgx/issues/3633) (mouse reports) | 2027-01-15 |
+| zgx-terminal | local main @ `09144063fa55` (0.4.1) | none | [zeronsh/zgx#3633](https://github.com/zeronsh/zgx/issues/3633) — closed as Windows 10 ConPTY platform limitation (not a zgx defect) | 2027-01-15 |
 
 Upgrade all zgx crates together; read changelog; build/test Windows, macOS, Linux; test IME/accessibility/terminal; compare performance.
 
 ## M00 matrix observed issues (2026-12-23, Windows 10 22H2, local main @ `09144063fa55`)
-- **Mouse reporting end-to-end FAIL** — a verified-foreground click over an engine terminal with `ESC[?1000h` active produces no input bytes, while engine encoding (upstream conformance), ConPTY input forwarding (programmatic `ESC[M` injection) and the output direction (child `TitleChanged`) are each proven. Filed upstream: [zeronsh/zgx#3633](https://github.com/zeronsh/zgx/issues/3633). Attribution: `docs/development/terminal-spike.md`.
+- **Mouse reporting: DEFERRED, platform-blocked** — Windows 10 ConPTY consumes the program's `ESC[?1000h`/`?1006h`, so zgx's terminal never learns reporting is wanted; the view and `keys::mouse` gating are correct, and forcing sends is unsafe (conhost delivers inbound report payloads even to clients that never asked). Diagnosis with byte-level evidence and the correction: [zeronsh/zgx#3633](https://github.com/zeronsh/zgx/issues/3633) (closed as platform limitation); see `docs/development/terminal-spike.md`. Re-test on Windows 11 or with an accepted workaround.
 - Terminal keystrokes reach the program only while the window's input layout is not composing (US layout passes through both TSF and `ZGX_TSF=0`; Microsoft Pinyin holds keys in preedit). Terminal IME commit still needs a watched manual run.
 - The M00.2 DPI-transition issue above remains unfiled pending a minimal standalone reproduction.
 

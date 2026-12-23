@@ -87,27 +87,41 @@ pwsh -File scripts/windows-terminal-matrix.ps1
   (exit1)
 ```
 
-### Attribution of the mouse-reporting FAIL
+### Attribution of the mouse-reporting failure (corrected after CHG-011)
 
-Isolated with the spike's diagnostic hooks (all on this host, local zgx
-`09144063f`):
+The first attribution ("view pointer path FAIL, zgx defect candidate") was
+**wrong**. Byte-level logging at the PTY reader plus a headless dispatch test
+(all on this host, local zgx `09144063f`, Windows 10 22H2) established:
 
 1. **Engine encoding — PASS.** Upstream `mouse_modes_decide_what_a_click_sends`
    (in the58 passing unit tests) asserts mode + coordinates -> exact bytes;
    our `vt_corpus.rs` asserts the modes toggle.
-2. **ConPTY forwarding — PASS.** A child that switches its console to raw
-   input (`mode=1008`, `ENABLE_VIRTUAL_TERMINAL_INPUT`) and blocks on `Read`
-   receives bytes written by `RIDGE_TERM_INPUT='\e[M $%'`
-   (`term.input()`): report file `MOUSE 20 24 25` — the exact X10 sequence.
-3. **View pointer path — FAIL.** Output direction proven first: a child that
-   writes `ESC]0;MOUSE_MODE_ON BEL` (flushed, right after `ESC[?1000h`) makes
-   the spike print `TitleChanged { title: "MOUSE_MODE_ON" }`, so the flushed
-   mode-enable **did** reach and parse in the app. With the same setup — raw
-   console child in X10 mode, verified foreground (`EnsureFg` true), click at
-   the terminal (300,300) — no input bytes arrive within10 s, repeatedly. So
-   the pointer event never becomes a `keys::mouse` write in zgx0.4.1's engine
-   terminal on Windows — a zgx defect candidate; minimal repro = spike +
-   matrix script Part B.
+2. **The program's mode-enable never arrives: Windows 10 ConPTY strips it.**
+   One raw child write of
+   `ESC[?1000h ESC[?1006h ESC[?2004h ESC[?25l MARK` arrives at the parser as
+   `ESC[?2004h` + `MARK` + `ESC[?25l` — the two mouse DECSETs are consumed by
+   conhost. Independent of stdout `ENABLE_VIRTUAL_TERMINAL_PROCESSING` (already
+   on, mode `7`), of whether the VT-input console mode is set before or after
+   the DECSET, and of PowerShell `Console.Out` vs a raw ASCII `Write`. (The
+   earlier `TitleChanged` evidence only proved the *OSC after* the DECSET
+   arrived — the DECSET itself was silently dropped.)
+3. **The view is correct given what it sees.** A headless
+   `ui.dispatch(PointerDown)` on a mounted `terminal_view` (no Win32, no
+   foreground involved) shows `mode` without `MOUSE_REPORT_CLICK` ->
+   `reported=false` and `keys::mouse` returns `None`. The view never learns
+   the program asked for mouse reporting.
+4. **Forcing the send is unsafe.** With the mode forced into the local check,
+   writing the X10 press to the PTY delivers payload bytes `20 2c 25` to a
+   client that *did* ask (conhost's input parser consumes the `ESC[M`
+   introducer) — and the **same payload to a client that never asked**.
+   conhost does not filter inbound reports by client mode, so an
+   "always send" workaround would inject stray bytes into ordinary shells.
+
+Corroborated independently by psmux/psmux `docs/mouse-ssh.md` ("On Windows 10,
+ConPTY consumes output DEC private-mode sequences such as `ESC[?1000h`,
+`ESC[?1002h`, and `ESC[?1006h`"), oven-sh/bun#43450 and 1jehuang/jcode#956.
+Upstream zeronsh/zgx#3633 was corrected with this diagnosis and **closed as a
+platform limitation**.
 
 ### Keyboard / IME observations (extra)
 
@@ -130,8 +144,11 @@ file).
 
 ## Remaining work after CHG-007
 
-- **Mouse reporting (FAIL)**: minimal repro is ready (spike + matrix script
-  Part B); needs an upstream zgx investigation before the row can pass.
+- **Mouse reporting (DEFERRED, platform)**: Windows 10 ConPTY strips the
+  program's `ESC[?1000h`/`?1006h`, so the terminal never learns reporting is
+  wanted (attribution above; zeronsh/zgx#3633 closed as platform limitation).
+  Re-test on Windows 11 / any ConPTY that forwards mouse DECSETs, or after an
+  accepted workaround; matrix Part B stays a known-failure record until then.
 - Terminal **IME commit**: one watched manual run (compose `nihao`, commit,
   assert the program receives it).
 - Kitty keyboard / hyperlinks / search, remote ordering/replay/resync, and

@@ -351,7 +351,7 @@ if ($exitB -ne 0) { throw "spike B exited with $exitB" }
 Write-Host 'RUNTIME mouse: normal close, exit code 0'
 
 if ($mouseFailed) {
-    Write-Host 'FAIL: PTY minimum matrix (selection/copy PASS; mouse reporting FAIL; see docs/development/terminal-spike.md)'
+    Write-Host 'DEFERRED: mouse reporting blocked by Windows 10 ConPTY (it strips the program ESC[?1000h/?1006h; zeronsh/zgx#3633 closed as a platform limitation) - selection/copy PASS; the row stays DEFERRED in docs/terminal/capability-matrix.md'
     exit 1
 }
 Write-Host 'PASS: PTY minimum matrix end to end (selection/copy, mouse reporting)'
