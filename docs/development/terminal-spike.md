@@ -99,12 +99,15 @@ Isolated with the spike's diagnostic hooks (all on this host, local zgx
    input (`mode=1008`, `ENABLE_VIRTUAL_TERMINAL_INPUT`) and blocks on `Read`
    receives bytes written by `RIDGE_TERM_INPUT='\e[M $%'`
    (`term.input()`): report file `MOUSE 20 24 25` — the exact X10 sequence.
-3. **View pointer path — FAIL.** With the same child in X10 mode
-   (`ESC[?1000h` written, stage file confirms the raw mode), a verified
-   foreground click at the terminal (300,300) produces no input within10 s,
-   repeatedly. So the pointer event never becomes a `keys::mouse` write in
-   zgx0.4.1's engine terminal on Windows — a zgx defect candidate; minimal
-   repro = spike + matrix script Part B.
+3. **View pointer path — FAIL.** Output direction proven first: a child that
+   writes `ESC]0;MOUSE_MODE_ON BEL` (flushed, right after `ESC[?1000h`) makes
+   the spike print `TitleChanged { title: "MOUSE_MODE_ON" }`, so the flushed
+   mode-enable **did** reach and parse in the app. With the same setup — raw
+   console child in X10 mode, verified foreground (`EnsureFg` true), click at
+   the terminal (300,300) — no input bytes arrive within10 s, repeatedly. So
+   the pointer event never becomes a `keys::mouse` write in zgx0.4.1's engine
+   terminal on Windows — a zgx defect candidate; minimal repro = spike +
+   matrix script Part B.
 
 ### Keyboard / IME observations (extra)
 

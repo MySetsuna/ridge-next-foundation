@@ -301,6 +301,7 @@ public static class RawConsole {
 }
 "@
 [Console]::Out.Write([char]27 + "[?1000h")
+[Console]::Out.Flush()
 $h = [RawConsole]::GetStdHandle(-10)
 $m = [uint32]0
 [RawConsole]::GetConsoleMode($h, [ref]$m) | Out-Null
