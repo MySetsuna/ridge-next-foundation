@@ -20,6 +20,8 @@ Status (2026-12-23): `apps/ridge-workspace-spike` prototypes all of the above on
 ## M00.4 Terminal spike
 Inspect zgx built-in terminal and public customization points. Compare independent engines including Ghostty VT and Alacritty ecosystem. Connect real PTY. Test resize, scrollback, selection, CJK, IME, mouse reporting and sustained output. Keep runtime ownership outside widget.
 
+Status (2026-12-23): zgx's engine-drawn terminal (`zgx-desktop/terminal`, `zgx-terminal` on `alacritty_terminal` 0.26, ConPTY on Windows; `ghostty` feature is the macOS native-surface alternative) is inspected in `docs/development/terminal-spike.md`. `apps/ridge-terminal-spike` mounts it through the public `Terminal`/`terminal()` API with the PTY owned by the backend. `pwsh -File scripts/windows-terminal-spike.ps1` passes: ConPTY session, OSC 52 ASCII+CJK clipboard byte path, grid resize (123x25 -> 152x30), responsive 20k-line flood, clean exit 0. Capability matrix updated (`docs/terminal/capability-matrix.md`); VT corpus, selection, IME, mouse reporting and remote ordering remain NOT TESTED.
+
 ## M00.5 Performance and decision
 Compare same workloads against existing Ridge-term; measure CPU/GPU/memory/frame pacing/throughput/input latency. Update ADR-0001 to Accepted or Rejected.
 

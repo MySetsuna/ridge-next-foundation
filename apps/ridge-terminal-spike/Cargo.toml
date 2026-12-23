@@ -1,0 +1,13 @@
+[package]
+name = "ridge-terminal-spike"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+# M00.4 spike: the same local zgx main path dependencies, with zgx-desktop's
+# `terminal` feature so the engine-drawn terminal (ConPTY + alacritty_terminal)
+# is available through the public `zgx::terminal` API.
+zgx = { path = "../../../zgx/crates/zgx" }
+zgx-desktop = { path = "../../../zgx/crates/zgx-desktop", features = ["terminal"] }

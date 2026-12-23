@@ -4,6 +4,7 @@ members = [
     "apps/ridge-desktop",
     "apps/ridge-compat-probe",
     "apps/ridge-workspace-spike",
+    "apps/ridge-terminal-spike",
     "crates/ridge-core",
     "crates/ridge-terminal-model",
 ]
@@ -11,6 +12,7 @@ default-members = [
     "apps/ridge-desktop",
     "apps/ridge-compat-probe",
     "apps/ridge-workspace-spike",
+    "apps/ridge-terminal-spike",
     "crates/ridge-core",
     "crates/ridge-terminal-model",
 ]
