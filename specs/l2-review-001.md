@@ -15,15 +15,17 @@ code_targets:
 
 ## Goal
 
-Record the filed upstream zgx issue for the mouse-reporting defect in the compatibility ledger, and prepare the M00 architecture/migration review package (the exit-gate item that needs a human review).
+Record the filed upstream zgx issue for the mouse-reporting defect in the compatibility ledger, and record the human M00 architecture/migration review outcome so the exit-gate item can be judged.
 
 ## Requirements
 
-- `docs/upstream/zgx-adoption.md` gains a `zgx-terminal` ledger row pointing at zeronsh/zgx#3633 with the local-main pin and review date.
-- `docs/reviews/m00-architecture-review.md` lists the materials (ADR-0001/0002, terminal pipeline, workspace layout, spike evidence), the decisions the reviewer must make, and the open items (mouse defect, dependency pin, terminal IME manual run, GPU measurement) with what closes each.
-- Roadmap M00 status points at the review package and the upstream issue.
+- `docs/upstream/zgx-adoption.md` keeps the `zgx-terminal` ledger row (zeronsh/zgx#3633 with the corrected ConPTY platform diagnosis, closed) and the CHG-012 conpty.dll resolved-by note.
+- `docs/reviews/m00-architecture-review.md` records the review outcome: date, reviewer, `Accepted with actions`, the per-decision resolutions (D1 Accepted; D2/D5/D6 confirmed; D3 keeps all three spike apps until M01 with the workspace-spike teardown decision as M01's first task; D4 resolved by CHG-012 supplying Windows Terminal conpty.dll, minimum matrix 4/4 PASS), and the actions list with owners and dates.
+- The same review file's stale pre-CHG-012 rows are corrected: materials item 4 and open item 1 no longer say 3/4 FAIL / issue merely filed.
+- `docs/roadmap/00-foundation-and-validation.md` ticks `Architecture and migration plan reviewed`, and ticks `Dependency strategy reproducible` with its recorded condition (strategy and toolchain baseline recorded; the pin itself is a release-prep action with owner and date).
+- Actions carry owner and dates: watched terminal-IME manual run (before M01 start), DPI live-transition minimal repro filed upstream, GPU p99 follow-up with `ZGX_PROFILE=1`, CJK screenshot check added to the matrix (all during M01), dependency pin at release-prep change start.
 
 ## Acceptance
 
 - `cargo test --workspace` passes (docs-only change).
-- `stc verify CHG-009 --run-tests` passes.
+- `stc verify CHG-013 --run-tests` passes.
