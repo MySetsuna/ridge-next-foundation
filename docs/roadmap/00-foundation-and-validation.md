@@ -31,8 +31,8 @@ Status (2026-12-23): `bench/ridge-engine-bench` (own workspace, path deps on the
 - [x] Windows app launches reliably
 - [x] Chinese IME works
 - [x] Dock/split/focus feasible
-- [ ] Real PTY terminal passes agreed minimum matrix (ConPTY, resize, sustained output and the OSC 52 byte path pass; VT corpus, selection, IME, mouse reporting and remote ordering remain NOT TESTED in `docs/terminal/capability-matrix.md`)
-- [ ] Dependency strategy reproducible (local zgx `main` @ `09144063fa55` recorded and daily-updated; a published-release or full-SHA pin is still required before release)
+- [ ] Real PTY terminal passes agreed minimum matrix (agreed minimum = VT corpus, selection/copy, mouse reporting, CJK: **3/4 PASS, mouse reporting FAIL** — the view's pointer path emits no report while encoding and ConPTY forwarding are proven; see `docs/terminal/capability-matrix.md`)
+- [ ] Dependency strategy reproducible (local zgx `main` @ `09144063fa55` recorded and daily-updated; a published-release or full-SHA pin is still required before release — decision2026-12-23: keep local `main` until release pinning)
 - [x] Performance measured
 - [ ] Architecture and migration plan reviewed
 

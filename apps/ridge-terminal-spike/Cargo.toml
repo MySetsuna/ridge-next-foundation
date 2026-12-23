@@ -11,3 +11,8 @@ rust-version.workspace = true
 # is available through the public `zgx::terminal` API.
 zgx = { path = "../../../zgx/crates/zgx" }
 zgx-desktop = { path = "../../../zgx/crates/zgx-desktop", features = ["terminal"] }
+
+[dev-dependencies]
+# M00 minimum matrix: the session-level VT corpus runs against the same
+# engine the spike renders with, without a PTY.
+zgx-terminal = { path = "../../../zgx/crates/zgx-terminal" }

@@ -78,6 +78,24 @@ fn build(cx: &mut zgx_desktop::WindowContext) {
     }
 
     term.focus();
+    // Focus is posted to the next safe point; re-assert it once the view is
+    // up, so the terminal node holds scene focus for keyboard input.
+    let refocus = term.clone();
+    cx.tasks.spawn(async move {
+        zgx::timer::sleep(Duration::from_millis(300)).await;
+        refocus.focus();
+    });
+    // Diagnostic hook (M00 matrix): write text into the session as if typed,
+    // to attribute a UI-keys-vs-PTY-path failure. `RIDGE_TERM_INPUT` may use
+    // `\r`, `\n` and `\e` (ESC) escapes.
+    if let Some(text) = std::env::var("RIDGE_TERM_INPUT").ok().filter(|value| !value.is_empty()) {
+        let text = text.replace("\\r", "\r").replace("\\n", "\n").replace("\\e", "\x1b");
+        let injected = term.clone();
+        cx.tasks.spawn(async move {
+            zgx::timer::sleep(Duration::from_millis(1500)).await;
+            injected.input(text);
+        });
+    }
 
     let closing_term = term.clone();
     cx.on_closed(move || {

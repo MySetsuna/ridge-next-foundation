@@ -68,11 +68,70 @@ This is end-to-end byte-path evidence: ConPTY -> zgx parser -> OSC 52 ->
 native clipboard, with CJK intact; plus grid resize, sustained-output
 responsiveness and a clean exit.
 
-## Remaining capability-matrix work
+## M00 minimum matrix (CHG-007,2026-12-23)
 
-Rows still `NOT TESTED` (see `docs/terminal/capability-matrix.md`): a VT
-corpus, alternate screen, bounded scrollback, selection/copy, IME (needs a
-person watching), mouse reporting, kitty keyboard/hyperlinks/search, remote
-ordering/replay/resync, and CJK/emoji *rendering* (the smoke proves CJK bytes
-and parsing, not glyph widths on screen). macOS/Linux rows are untested on
-this Windows host.
+Commands and results:
+
+```text
+cargo test -p ridge-terminal-spike          ->6 passed (vt_corpus.rs)
+cargo test -p zgx-terminal   (in ../zgx)    ->58 unit passed; session integration5/7
+                                               (2 fail: English-only `Reply from` /
+ `Columns:` expectations on this zh-CN host)
+pwsh -File scripts/windows-terminal-matrix.ps1
+  == selection / copy ==
+  RUNTIME selection: drag + copy put 'RIDGE_SELECT_OK' on the native clipboard
+  RUNTIME selection: normal close, exit code 0
+  == mouse reporting ==
+  FAIL: mouse reporting end-to-end: Timed out waiting for mouse bytes back through the PTY
+  FAIL: PTY minimum matrix (selection/copy PASS; mouse reporting FAIL; ...)
+  (exit1)
+```
+
+### Attribution of the mouse-reporting FAIL
+
+Isolated with the spike's diagnostic hooks (all on this host, local zgx
+`09144063f`):
+
+1. **Engine encoding — PASS.** Upstream `mouse_modes_decide_what_a_click_sends`
+   (in the58 passing unit tests) asserts mode + coordinates -> exact bytes;
+   our `vt_corpus.rs` asserts the modes toggle.
+2. **ConPTY forwarding — PASS.** A child that switches its console to raw
+   input (`mode=1008`, `ENABLE_VIRTUAL_TERMINAL_INPUT`) and blocks on `Read`
+   receives bytes written by `RIDGE_TERM_INPUT='\e[M $%'`
+   (`term.input()`): report file `MOUSE 20 24 25` — the exact X10 sequence.
+3. **View pointer path — FAIL.** With the same child in X10 mode
+   (`ESC[?1000h` written, stage file confirms the raw mode), a verified
+   foreground click at the terminal (300,300) produces no input within10 s,
+   repeatedly. So the pointer event never becomes a `keys::mouse` write in
+   zgx0.4.1's engine terminal on Windows — a zgx defect candidate; minimal
+   repro = spike + matrix script Part B.
+
+### Keyboard / IME observations (extra)
+
+- Programmatic `RIDGE_TERM_INPUT='abc\r'` reaches the child: `LINE abc` —
+  the session write path is sound.
+- Real keystrokes reach the child **only when the window's layout is not
+  composing**: with the window switched to the US layout, `abc`+Enter arrives
+  (`LINE abc`) through both TSF (default) and `ZGX_TSF=0`. With Microsoft
+  Pinyin active, letters stay in the IME preedit and never reach the program
+  (Enter included). Terminal IME commit therefore still needs a watched
+  manual run; the matrix row stays `NOT TESTED`.
+
+### Upstream test-suite note
+
+`cargo test -p zgx-terminal` on this zh-CN host: the2 failing integration
+tests assert English console output (`Reply from` / `Columns:`) while `ping`
+and `mode con` print Chinese — a locale-dependent test expectation, not an
+engine defect. Candidate for an upstream test fix (needs authorization to
+file).
+
+## Remaining work after CHG-007
+
+- **Mouse reporting (FAIL)**: minimal repro is ready (spike + matrix script
+  Part B); needs an upstream zgx investigation before the row can pass.
+- Terminal **IME commit**: one watched manual run (compose `nihao`, commit,
+  assert the program receives it).
+- Kitty keyboard / hyperlinks / search, remote ordering/replay/resync, and
+  macOS/Linux rows: outside the M00 minimum, still `NOT TESTED`.
+- CJK glyph rasterization (the matrix proves cell widths and the byte path,
+  not drawn pixels) — a screenshot check can close it later.
