@@ -1,6 +1,6 @@
 # M00 — Foundation and validation
 
-Status: In progress. M00.1–M00.5 validation work completed 2026-12-23 (baseline, zgx compatibility, workspace spike, terminal spike, performance comparison); exit gate partially met — see below. This document does not authorize production feature changes.
+Status: In progress. M00.1–M00.5 validation work completed 2026-12-23 (baseline, zgx compatibility, workspace spike, terminal spike, performance comparison), plus the agreed PTY minimum matrix (3/4 PASS, mouse reporting FAIL → upstream [zeronsh/zgx#3633](https://github.com/zeronsh/zgx/issues/3633)). Exit gate partially met — see below; the architecture review package is ready at `docs/reviews/m00-architecture-review.md`. This document does not authorize production feature changes.
 
 ## M00.1 Repository baseline
 Initialize Git, protect main, run fmt/clippy/check/test, record exact toolchain and dependencies, connect SpecTree.
@@ -34,6 +34,6 @@ Status (2026-12-23): `bench/ridge-engine-bench` (own workspace, path deps on the
 - [ ] Real PTY terminal passes agreed minimum matrix (agreed minimum = VT corpus, selection/copy, mouse reporting, CJK: **3/4 PASS, mouse reporting FAIL** — the view's pointer path emits no report while encoding and ConPTY forwarding are proven; see `docs/terminal/capability-matrix.md`)
 - [ ] Dependency strategy reproducible (local zgx `main` @ `09144063fa55` recorded and daily-updated; a published-release or full-SHA pin is still required before release — decision2026-12-23: keep local `main` until release pinning)
 - [x] Performance measured
-- [ ] Architecture and migration plan reviewed
+- [ ] Architecture and migration plan reviewed (package ready: `docs/reviews/m00-architecture-review.md` — materials, decisions D1–D6 and open items; record the outcome there)
 
 No old Ridge production migration, Kernel/Remote rewrite, ACP/Communion redesign, deletion of WebGPU code, or release actions in M00.

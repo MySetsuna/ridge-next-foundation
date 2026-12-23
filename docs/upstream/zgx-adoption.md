@@ -34,8 +34,14 @@ Never upstream private protocol details, credentials or business logic.
 |---|---|---|---|---|
 | zgx | local main @ `09144063fa55` (0.4.1) | none | TBD | 2027-01-15 |
 | zgx-desktop | local main @ `09144063fa55` (0.4.1) | none | TBD | 2027-01-15 |
+| zgx-terminal | local main @ `09144063fa55` (0.4.1) | none | [zeronsh/zgx#3633](https://github.com/zeronsh/zgx/issues/3633) (mouse reports) | 2027-01-15 |
 
 Upgrade all zgx crates together; read changelog; build/test Windows, macOS, Linux; test IME/accessibility/terminal; compare performance.
+
+## M00 matrix observed issues (2026-12-23, Windows 10 22H2, local main @ `09144063fa55`)
+- **Mouse reporting end-to-end FAIL** — a verified-foreground click over an engine terminal with `ESC[?1000h` active produces no input bytes, while engine encoding (upstream conformance), ConPTY input forwarding (programmatic `ESC[M` injection) and the output direction (child `TitleChanged`) are each proven. Filed upstream: [zeronsh/zgx#3633](https://github.com/zeronsh/zgx/issues/3633). Attribution: `docs/development/terminal-spike.md`.
+- Terminal keystrokes reach the program only while the window's input layout is not composing (US layout passes through both TSF and `ZGX_TSF=0`; Microsoft Pinyin holds keys in preedit). Terminal IME commit still needs a watched manual run.
+- The M00.2 DPI-transition issue above remains unfiled pending a minimal standalone reproduction.
 
 ## M00.2 observed issues (2026-12-23, Windows 10 22H2, local main @ `09144063fa55`)
 - Live display scale change (100% -> 150%) reports the new window DPI (144, per-monitor aware) but does not resize the existing window's physical client or update its logical viewport; reproduced with zgx's own `dpi_transition` example. Needs a minimal upstream reproduction before 125/150/200% can be marked PASS. See `docs/development/windows-zgx-compat.md`.
