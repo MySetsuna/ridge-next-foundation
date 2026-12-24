@@ -17,7 +17,7 @@
 - 格式：`<group>.<role>[.<variant|state>]`，全小写、点分层级、**无品牌前缀**（旧 `--rg-*` 命名不沿用）。
 - **语义优先**：按用途命名（`color.bg.surface`），不按色相命名（禁止 `gray.200` 之类）。
 - 一个规则只在本文件定义一次；主题文件只提供值，不重新定义名字。
-- token 分组：`color`（语义色）、`state`（交互态）、`terminal`（终端表面）、`space`、`radius`、`font`、`density`、`motion`、`focus`、`chrome`（壳尺寸常量）。
+- token 分组：`color`（语义色）、`state`（交互态）、`terminal`（终端表面）、`space`、`radius`、`font`、`density`、`motion`、`focus`、`chrome`（壳尺寸常量）、`material`（玻璃材质，CHG-016 定版）。
 
 ### 1.2 color — 语义色（dark 基准值，主题可覆盖）
 
@@ -128,6 +128,19 @@
 
 所有值都是 token 化初始值，实现可调整；调整只改本表，不允许在视图里写死。
 
+### 1.11 material — 玻璃材质（定版，CHG-016）
+
+| token | 初始值 | 用途 |
+|---|---|---|
+| `material.blur.sm` / `.md` / `.lg` | 8 / 20 / 40 px | sm：sidebar、pane 底；md：header/Dock/浮层；lg：对话框/命令面板 |
+| `material.surface.opacity` | 0.62 | chrome 玻璃底透明度 |
+| `material.terminal.opacity` | 0.92 | 终端表面深半透（**可读优先**：CJK/代码对比度） |
+| `material.tint` | `rgba(79,140,255,0.07)` | accent 透出色 |
+| `material.edge` / `material.edge-strong` | `rgba(255,255,255,0.10)` / `rgba(255,255,255,0.22)` | 液态边缘 1px 揽边；浮层叠加 inset 顶缘高光 |
+| `material.shadow` | `0 24px 70px rgba(0,0,0,0.5)` | 浮层投影 |
+
+**使用边界（定版）**：header、Dock、浮层、命令面板、composer 用玻璃（`backdrop-filter: blur() saturate(150%)` + 1px 边 + inset 高光）；**终端表面 = 深半透 .92，不做全玻璃**。玻璃出现/消失走 `motion.duration.fast/base`；`prefers-reduced-motion` 时瞬时；焦点环在玻璃面保持可见、不被 blur 吞掉。
+
 ## 2. 主题系统
 
 ### 2.1 格式（版本化 JSON）
@@ -186,10 +199,10 @@ M01 单密度：控件高度 `density.control.height`、列表行 `density.row.h
 
 以下组件族与 `product-ux.md` 的行为语义一一对应；此处只定视觉与尺寸，行为不在本节重复定义。
 
-1. **app chrome**：窄 header（内容与命令布局见 product-ux §3.1），高度 `chrome.header.height`，含工作区名/状态、窗口控制、系统拖拽区；原生菜单为渐进增强。
+1. **app chrome**：窄 header（内容与命令布局见 product-ux §3.1），高度 `chrome.header.height`，含窗口控制、工作区名/状态、**agent pill 组（`Commune ▾` / `Communion ▾`：下拉菜单 + 注意力状态点，仅指示不抢焦点）**、系统拖拽区；原生菜单为渐进增强。
 2. **workspace Dock / 面板 / tabs / split**：Dock 图标栏宽 `chrome.rail.width`，选中态用 `state.selected` + `color.accent` 指示；面板行高 `density.row.height`；tab 条高 `chrome.tab.height`，激活/悬停/关闭钮/注意力点为规定状态；split 分隔线热区 `space.3`、视觉宽 `space.1`。
 3. **终端表面 / 搜索 / 右键菜单**：表面色 `terminal.*`；pane 内搜索条用 `color.bg.sunken` + `color.border.default`；右键菜单走共享 menu 组件；退出/错误横幅用 `color.status.*`。
-4. **通信 transcript / composer / 内联事件**（单 chat 与 Communion 共用组件，行为见 product-ux §5–§6）：消息气泡与分隔用 `color.bg.surface`/`space` 系列；tool call 为可折叠行；审批按钮组用 `color.status.*`；composer 多行输入用 `color.bg.sunken`；送达状态行（已投递/已写入/不确定）必须与正文有视觉区分（`color.status.info` / `color.fg.muted` / `color.status.warning`）。
+4. **通信 transcript / composer / 内联事件**（成员卡片与 Communion 共用组件，行为见 product-ux §5–§6）：消息气泡与分隔用 `color.bg.surface`/`space` 系列；tool call 为可折叠行；审批按钮组用 `color.status.*`；composer 多行输入用 `color.bg.sunken`；送达状态行（已投递/已写入/不确定）必须与正文有视觉区分（`color.status.info` / `color.fg.muted` / `color.status.warning`）；**成员手风琴卡片**（折叠=名字/位置/最新消息/快发框四要素）与 **Communion 组列表/事件流双层**（组状态徽标用 `color.status.*`，选中组用 `state.selected`）同属本族。
 5. **共享控件**：button（主=accent、次=border、危险=danger；高 `density.control.height`）、input、menu（`radius.md` + 阴影）、modal（`color.overlay.scrim` + 焦点陷阱）、toast、命令面板（模糊匹配高亮用 `color.accent.subtle`/`color.accent`）。
 6. **无障碍**：所有族遵守 §6 焦点可见性；对比度约束以 `color.fg.*` 对 `color.bg.*` 的 WCAG AA 为目标写入实现验收。
 
@@ -198,3 +211,4 @@ M01 单密度：控件高度 `density.control.height`、列表行 `density.row.h
 - zgx 主题/样式绑定机制（§2.3）：影响实现方式，不影响本规范的 token 定义。
 - zgx 原生菜单能力（product-ux §3.1）：影响"原生菜单渐进增强"是否可做。
 - 屏幕阅读器端到端验证：M01 按实测证据定级，不在本规范承诺。
+- zgx 背景模糊（backdrop blur / saturate）渲染能力：影响 `material.blur` 的实现路径；`material.*` token 与使用边界已定版（§1.11），绑定机制待核验。

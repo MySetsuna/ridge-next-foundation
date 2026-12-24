@@ -1,20 +1,22 @@
 {
   "version": 1,
-  "changeId": "CHG-015",
-  "specHash": "99f0ad035b1178a0b61bec5872a4664b1dfbef4268b968e13f8771c95bcf585d",
+  "changeId": "CHG-016",
+  "specHash": "0e230ef7cab04f0db25667a02dff4542438a41d4acf17b9ace53bbc9522c6047",
   "units": [
     {
       "id": "L2-PRODUCT-DESIGN-001",
       "level": "L2",
-      "nodeHash": "97bee35d792b79c6b8dceb2c5679baafb6d8ea39fdb35fa4b8589c514ab57701",
+      "nodeHash": "8660606d7fd57402621b9b18e4d97517ae4eb834543d9dfdb5a7d30f8b8fb3d8",
       "codeTargets": [
-        "docs/design/product-ux.md"
+        "docs/design/product-ux.md",
+        "docs/design/design-system.md"
       ],
       "testTargets": [],
       "status": "LOCKED"
     }
   ],
   "allowedPaths": [
+    "docs/design/design-system.md",
     "docs/design/product-ux.md"
   ],
   "testCommand": [
@@ -55,7 +57,8 @@
     "changes/CHG-012.md": "57e52916756a3707a4b3ef1fd3eb1821df3663c79d7b7e5392977c78b7733ce6",
     "changes/CHG-013.md": "32a130d6d13d7463f306ad7a382e44daeae1773330fe19f77b334db275f47ce4",
     "changes/CHG-014.md": "8a37775b6915eef2b7f4283019915aefeece0620307c21691c209391a26c38f3",
-    "changes/CHG-015.md": "a2de46c668671806d81771b554a3dbc5adef3652192154caac40ad778870e360",
+    "changes/CHG-015.md": "1f804aefba9ae2de8e0d4ad2fa710c39fc2c86fe44ba40b336102fe59c5b58c0",
+    "changes/CHG-016.md": "2131c932d9cc7c87f84c9091f443160228ab4b0c1f1b79cb8d7c4da3188262dc",
     "crates/ridge-core/Cargo.toml": "d59864971469015b41baa35df7fa1e5dfe3cdc33cc8ae84a63c4d2c04ea3c5e6",
     "crates/ridge-core/src/events.rs": "59ef80d9276504e1e659a89687aabfb1b6823f4af031fb04747bca2e35d0a195",
     "crates/ridge-core/src/identity.rs": "4e200051b3f2444c76f7bd83fd9cbff8946d2ddd59dc56d9d47452662ef1b461",
@@ -72,8 +75,8 @@
     "docs/decisions/ADR-0001-zgx-as-native-gui.md": "bb421c9feee19741f1ca3af1168e211ee2e65f1345d38b82d224eea6a4abca82",
     "docs/decisions/ADR-0002-terminal-boundary.md": "d1106ca4465f293928c057589ed1659d0960ca5c5500c763a51590673778ad0f",
     "docs/decisions/ADR-0003-runtime-authority.md": "afe7d86eedbf8e8af939deda11891894853fd2efdeb6f1bebb520e5b520c5153",
-    "docs/design/design-system.md": "c65dabd04ae2ed738bac1960a097e8561f603212aedd8efd86be164f23eb5a7b",
-    "docs/design/product-ux.md": "308832e1ce150166c9bbda775a81d438c9c0fd809daa55f37d5296163304c4e5",
+    "docs/design/design-system.md": "06ca9f374989d754e8cc24ea55d16383c292b020409c06c76b92dc51b3590aa1",
+    "docs/design/product-ux.md": "478451b1cf7b8fa83655226f8791c9ec318f29de653a185c4677ef261ac0fd80",
     "docs/design/README.md": "9ab6f3762f86f96991bffb12ebf2974b8f8e6d3d46bf4c466477afb75e3351d0",
     "docs/development/build-and-test.md": "8905c4d9fb2c510c8d80723bf9cea0a077c83fe3150e07cd660ce41a99d43aad",
     "docs/development/design-system.md": "919e50c0c2cb727f4513394aaad120165e9d129d76a98f8184de56b051747d26",
@@ -103,7 +106,7 @@
     "specs/l2-baseline-001.md": "4f8a3a9e8e506a989fa841ba969e6a4f2a73e4b9a25ba6443fe7c7808b493326",
     "specs/l2-local-zgx-001.md": "0ebb4b00757201a379afbacd5f889f0d0859b13a18d7eb6d4d06904d16dcdbb5",
     "specs/l2-perf-001.md": "273a846003d14cd52311ba0ff3c1f9920ca29c048b822fbea88464978fbf839d",
-    "specs/l2-product-design-001.md": "7a8281ab708cb0f8705924abe7809010492eae2b1f618ce6ab128e6ff5b94c93",
+    "specs/l2-product-design-001.md": "ebf4aac9ed04eed9a4b1f9ff715cfc36c0fe91957a64bee4f93dc473abc49297",
     "specs/l2-pty-matrix-001.md": "91701645caba4de0a7dc70cc3eec81b47d94498797d07c0e883b224d635b4b96",
     "specs/l2-pty-matrix-002.md": "e63bb8e0a7a4f3d997f7394642a40f7efd8e22604b04ab2e1a31669d79f587ca",
     "specs/l2-pty-matrix-003.md": "189d2c566de59ea08428ad2dacd7fdd1fecba66bec4c378a49045db6602e30d5",
@@ -115,6 +118,6 @@
     "specs/l2-zgx-compat-001.md": "ef6e102075f218f903897af2519528b0556a85a34a08a642ac5a5f9d33daef8a",
     "specs/project.md": "f3552fd03e092f4e41c2c7c89cd1b9daf79468283df043a51ea06123eed022f5"
   },
-  "buildId": "BUILD-8bb1c2906421",
-  "manifestHash": "8bb1c2906421927e54c7d328a60aff56112e918c68570580c97ff8d896b08f9c"
+  "buildId": "BUILD-a5e6f9cb31bf",
+  "manifestHash": "a5e6f9cb31bf7ee8ed47b479c7a9c747dcf84a065fb9b37e41e5d89ed0d14272"
 }
