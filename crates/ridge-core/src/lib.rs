@@ -3,4 +3,5 @@ pub mod commune;
 pub mod events;
 pub mod identity;
 pub mod layout;
+pub mod workspace;
 pub use identity::{PaneId, SessionId, WorkspaceId};

@@ -2732,7 +2732,11 @@ name = "ridge-desktop"
 version = "0.1.0"
 dependencies = [
  "ridge-core",
+ "ridge-ui",
+ "serde",
+ "serde_json",
  "zgx",
+ "zgx-components",
  "zgx-desktop",
 ]
 
@@ -4572,6 +4576,13 @@ dependencies = [
  "percent-encoding",
  "windows-sys 0.60.2",
  "x11rb",
+]
+
+[[package]]
+name = "zgx-components"
+version = "0.4.1"
+dependencies = [
+ "zgx",
 ]
 
 [[package]]

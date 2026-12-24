@@ -1,22 +1,701 @@
-use zgx::compose::prelude::*;
+//! Ridge Next native shell (`product-ux.md` §2–§3, settled CHG-019).
+//!
+//! M01 chrome increment: header (window controls, account avatar menu,
+//! workspace tabs + management dropdown, singleton agent pills, status),
+//! floating-tab pane framework over real terminal sessions, the command
+//! palette with the §3.5/§4.2 key table, and structure persistence through
+//! `ridge-core::layout` (load on start per §3.6, save on close).
+
+mod chrome;
+mod panes;
+
+use std::{cell::RefCell, collections::HashMap, path::PathBuf, rc::Rc, time::Duration};
+
+use panes::{CloseTabFn, Terminals, UiTab, leaf_content, tab_strip};
+use ridge_core::{
+    layout::{self, AgentPanelState, LayoutState, PanelPlacement, TabRef},
+    workspace::WorkspaceBook,
+};
+use ridge_ui::tokens as tok;
+use zgx::{
+    compose::prelude::*,
+    input::{EventPhase, InputEvent, Key},
+    reactive::Signal,
+};
+use zgx_components::{PaletteCommand, command_palette};
 use zgx_desktop::{Application, WindowOptions};
 
-fn shell() -> View {
-    component(|_cx| {
-        column().w_full().h_full().p(20.).gap(12.)
-            .child(row().items_center().gap(10.)
-                .child(text("RIDGE NEXT"))
-                .child(text("Native workspace foundation")))
-            .child(row().w_full().h_full().gap(12.)
-                .child(column().w(220.).h_full().p(12.).gap(8.)
-                    .child(text("WORKSPACE"))
-                    .child(text("Explorer"))
-                    .child(text("Search"))
-                    .child(text("Communion")))
-                .child(column().flex_grow(1.).h_full().p(12.).gap(8.)
-                    .child(text("Welcome to Ridge Next"))
-                    .child(text("Native shell is running. Runtime and terminal integrations are not wired yet."))))
-    })
+/// `…/RidgeNext/layout.json` under APPDATA, temp as the fallback (§3.6
+/// restores structure only; the file is versioned JSON).
+fn layout_path() -> PathBuf {
+    std::env::var_os("APPDATA")
+        .map(PathBuf::from)
+        .map(|dir| dir.join("RidgeNext").join("layout.json"))
+        .unwrap_or_else(|| std::env::temp_dir().join("ridge-next-layout.json"))
+}
+
+fn load_structure() -> (LayoutState, Option<String>) {
+    let path = layout_path();
+    match std::fs::read(&path) {
+        Ok(raw) => {
+            let outcome = layout::load(&raw);
+            let note = outcome
+                .report()
+                .map(|failure| format!("结构恢复：{failure:?} → 默认（§3.6 可见报告）"));
+            (outcome.state(), note)
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => (LayoutState::fresh(), None),
+        Err(error) => (LayoutState::fresh(), Some(format!("结构读取失败：{error} → 默认"))),
+    }
+}
+
+fn tabs_of(pane: &layout::PaneLayout) -> Vec<UiTab> {
+    pane.tabs.iter().map(|tab| UiTab { id: tab.id.clone(), kind: tab.kind }).collect()
+}
+
+fn refs_of(tabs: &[UiTab]) -> Vec<TabRef> {
+    tabs.iter().map(|tab| TabRef { id: tab.id.clone(), kind: tab.kind }).collect()
+}
+
+fn empty_pane() -> layout::PaneLayout {
+    layout::PaneLayout { tabs: Vec::new(), selected: None }
+}
+
+type Gather = Rc<dyn Fn() -> LayoutState>;
+type SyncBook = Rc<dyn Fn()>;
+
+fn build(cx: &mut zgx_desktop::WindowContext) {
+    let (loaded, recovery) = load_structure();
+    let window_width = cx.window_info.bounds.with_untracked(|bounds| bounds.size.0.max(640)) as f32;
+
+    let ui = &mut cx.ui;
+    let first_pane = loaded.panes.first().cloned().unwrap_or_else(empty_pane);
+    let second_pane = loaded.panes.get(1).cloned();
+    let pane1_tabs = ui.signal(tabs_of(&first_pane));
+    let pane1_selected = ui.signal(first_pane.selected.clone().unwrap_or_default());
+    let pane2_tabs = ui.signal(second_pane.as_ref().map(tabs_of).unwrap_or_default());
+    let pane2_selected =
+        ui.signal(second_pane.as_ref().and_then(|p| p.selected.clone()).unwrap_or_default());
+    let split_on = ui.signal(loaded.split);
+    // Session-only until the schema grows a direction field (follow-up): the
+    // menu offers both directions live; the persisted `split` stays a bool.
+    let split_vertical = ui.signal(false);
+    let divider = ui.signal(((loaded.pane_ratio as f32) * window_width).clamp(240., 900.));
+    let panel_width = ui.signal(tok::chrome::SIDEBAR_WIDTH_DEFAULT as f32);
+
+    let commune_visible = ui.signal(loaded.commune_panel.visible);
+    let commune_placed = ui.signal(loaded.commune_panel.placement.is_some());
+    let palette_open = ui.signal(false);
+    let avatar_open = ui.signal(false);
+    let ws_open = ui.signal(false);
+    let renaming = ui.signal(false);
+    let rename_name = ui.signal(String::from("未命名工作区"));
+    let status = ui.signal(recovery.unwrap_or_default());
+
+    let book = Rc::new(RefCell::new(WorkspaceBook::new("ridge-next-foundation")));
+    let ws_entries = ui.signal(book.borrow().entries().to_vec());
+    let ws_current = ui.signal(book.borrow().current().to_string());
+
+    let terminals: Terminals = Rc::new(RefCell::new(HashMap::new()));
+    let term_seq = Rc::new(RefCell::new(1u32));
+
+    // Structure fields the shell does not edit yet — carried through save.
+    let dock = loaded.dock.clone();
+    let communion_panel = loaded.communion_panel.clone();
+    let communion_selected_group = loaded.communion_selected_group.clone();
+    let history_mode = loaded.history_mode;
+    let roster_prefs = loaded.roster_prefs.clone();
+
+    let gather: Gather = {
+        let pane1_tabs = pane1_tabs.clone();
+        let pane1_selected = pane1_selected.clone();
+        let pane2_tabs = pane2_tabs.clone();
+        let pane2_selected = pane2_selected.clone();
+        let split_on = split_on.clone();
+        let divider = divider.clone();
+        let commune_visible = commune_visible.clone();
+        let commune_placed = commune_placed.clone();
+        let dock = dock.clone();
+        let communion_panel = communion_panel.clone();
+        let communion_selected_group = communion_selected_group.clone();
+        let roster_prefs = roster_prefs.clone();
+        Rc::new(move || LayoutState {
+            version: layout::LAYOUT_VERSION,
+            dock: dock.clone(),
+            split: split_on.with_untracked(|s| *s),
+            pane_ratio: {
+                let px = divider.with_untracked(|d| *d);
+                ((px / window_width).clamp(0.05, 0.95)) as f64
+            },
+            panes: {
+                let mut panes = vec![layout::PaneLayout {
+                    tabs: refs_of(&pane1_tabs.with_untracked(|t| t.clone())),
+                    selected: pane1_selected
+                        .with_untracked(|s| if s.is_empty() { None } else { Some(s.clone()) }),
+                }];
+                if split_on.with_untracked(|s| *s) {
+                    panes.push(layout::PaneLayout {
+                        tabs: refs_of(&pane2_tabs.with_untracked(|t| t.clone())),
+                        selected: pane2_selected
+                            .with_untracked(|s| if s.is_empty() { None } else { Some(s.clone()) }),
+                    });
+                }
+                panes
+            },
+            commune_panel: AgentPanelState {
+                placement: if commune_placed.with_untracked(|p| *p) {
+                    Some(PanelPlacement::LeftColumn)
+                } else {
+                    None
+                },
+                visible: commune_visible.with_untracked(|v| *v),
+            },
+            communion_panel: communion_panel.clone(),
+            communion_selected_group: communion_selected_group.clone(),
+            history_mode,
+            roster_prefs: roster_prefs.clone(),
+        })
+    };
+
+    let apply_structure = {
+        let pane1_tabs = pane1_tabs.clone();
+        let pane1_selected = pane1_selected.clone();
+        let pane2_tabs = pane2_tabs.clone();
+        let pane2_selected = pane2_selected.clone();
+        let split_on = split_on.clone();
+        let divider = divider.clone();
+        let commune_visible = commune_visible.clone();
+        let commune_placed = commune_placed.clone();
+        Rc::new(move |state: &LayoutState| {
+            pane1_tabs.set(state.panes.first().map(tabs_of).unwrap_or_default());
+            pane1_selected
+                .set(state.panes.first().and_then(|p| p.selected.clone()).unwrap_or_default());
+            let second = state.panes.get(1);
+            pane2_tabs.set(second.map(tabs_of).unwrap_or_default());
+            pane2_selected.set(second.and_then(|p| p.selected.clone()).unwrap_or_default());
+            split_on.set(state.split);
+            divider.set(((state.pane_ratio as f32) * window_width).clamp(240., 900.));
+            commune_visible.set(state.commune_panel.visible);
+            commune_placed.set(state.commune_panel.placement.is_some());
+        })
+    };
+
+    let sync_book: SyncBook = {
+        let book = book.clone();
+        let entries = ws_entries.clone();
+        let current = ws_current.clone();
+        Rc::new(move || {
+            entries.set(book.borrow().entries().to_vec());
+            current.set(book.borrow().current().to_string());
+        })
+    };
+
+    // ---- workspace actions ------------------------------------------
+    let switch_workspace = {
+        let book = book.clone();
+        let gather = gather.clone();
+        let apply = apply_structure.clone();
+        let sync = sync_book.clone();
+        Rc::new(move |id: String| {
+            if id == book.borrow().current() {
+                return;
+            }
+            let outgoing = gather();
+            if let Some(incoming) = book.borrow_mut().activate(&id, outgoing) {
+                apply(&incoming);
+                sync();
+            }
+        })
+    };
+
+    let new_workspace = {
+        let book = book.clone();
+        let gather = gather.clone();
+        let apply = apply_structure.clone();
+        let sync = sync_book.clone();
+        let renaming = renaming.clone();
+        let rename_name = rename_name.clone();
+        Rc::new(move || {
+            let outgoing = gather();
+            let previous = book.borrow().current().to_string();
+            book.borrow_mut().set_layout(&previous, outgoing);
+            let id = book.borrow_mut().create_untitled("未命名工作区");
+            let fresh = book.borrow().layout(&id).cloned().unwrap_or_else(LayoutState::fresh);
+            apply(&fresh);
+            sync();
+            rename_name.set("未命名工作区".to_string());
+            renaming.set(true);
+        })
+    };
+
+    let duplicate_workspace = {
+        let book = book.clone();
+        let gather = gather.clone();
+        let sync = sync_book.clone();
+        let renaming = renaming.clone();
+        let rename_name = rename_name.clone();
+        Rc::new(move || {
+            // The copy keeps the live structure: signals already hold it, so
+            // only the book needs the outgoing snapshot before the switch.
+            let outgoing = gather();
+            let previous = book.borrow().current().to_string();
+            book.borrow_mut().set_layout(&previous, outgoing);
+            let name = book
+                .borrow()
+                .entries()
+                .iter()
+                .find(|entry| entry.id == previous)
+                .map(|entry| format!("{} 副本", entry.name))
+                .unwrap_or_else(|| "副本".to_string());
+            book.borrow_mut().duplicate_current(name.clone());
+            sync();
+            rename_name.set(name);
+            renaming.set(true);
+        })
+    };
+
+    let rename_workspace = {
+        let book = book.clone();
+        let sync = sync_book.clone();
+        let renaming = renaming.clone();
+        Rc::new(move |name: String| {
+            let current = book.borrow().current().to_string();
+            book.borrow_mut().rename(&current, name);
+            sync();
+            renaming.set(false);
+        })
+    };
+
+    // ---- tab / view actions ------------------------------------------
+    let open_settings = {
+        let tabs = pane1_tabs.clone();
+        let selected = pane1_selected.clone();
+        Rc::new(move || {
+            let exists = tabs.with_untracked(|list| list.iter().any(|tab| tab.id == "settings"));
+            if !exists {
+                tabs.update(|list| list.push(UiTab::file("settings")));
+            }
+            selected.set("settings".to_string());
+        })
+    };
+
+    let open_files = {
+        let tabs = pane1_tabs.clone();
+        let selected = pane1_selected.clone();
+        Rc::new(move || {
+            let exists = tabs.with_untracked(|list| list.iter().any(|tab| tab.id == "files"));
+            if !exists {
+                tabs.update(|list| list.push(UiTab::file("files")));
+            }
+            selected.set("files".to_string());
+        })
+    };
+
+    let new_terminal = {
+        let tabs = pane1_tabs.clone();
+        let selected = pane1_selected.clone();
+        let term_seq = term_seq.clone();
+        Rc::new(move || {
+            let id = {
+                let mut seq = term_seq.borrow_mut();
+                *seq += 1;
+                format!("terminal-{seq}")
+            };
+            tabs.update(|list| list.push(UiTab::terminal(id.clone())));
+            selected.set(id);
+        })
+    };
+
+    let on_close: CloseTabFn = {
+        let tabs1 = pane1_tabs.clone();
+        let tabs2 = pane2_tabs.clone();
+        let selected1 = pane1_selected.clone();
+        let selected2 = pane2_selected.clone();
+        let terminals = terminals.clone();
+        Rc::new(move |id: String| {
+            // Dropping the session ends its PTY: plain shell close = kill
+            // (product-ux §3.3); view tabs only leave the stack.
+            terminals.borrow_mut().remove(&id);
+            for (tabs, selected) in [(&tabs1, &selected1), (&tabs2, &selected2)] {
+                let index = tabs.with_untracked(|list| list.iter().position(|tab| tab.id == id));
+                let Some(index) = index else {
+                    continue;
+                };
+                tabs.update(|list| {
+                    list.remove(index);
+                });
+                if selected.with_untracked(|s| *s == id) {
+                    let next = tabs.with_untracked(|list| {
+                        list.get(index.min(list.len().saturating_sub(1)))
+                            .or_else(|| list.first())
+                            .map(|tab| tab.id.clone())
+                    });
+                    if let Some(next) = next {
+                        selected.set(next);
+                    }
+                }
+                return;
+            }
+        })
+    };
+
+    let run_split = {
+        let split_on = split_on.clone();
+        let split_vertical = split_vertical.clone();
+        let tabs1 = pane1_tabs.clone();
+        let tabs2 = pane2_tabs.clone();
+        let selected2 = pane2_selected.clone();
+        Rc::new(move |vertical: bool| {
+            if !split_on.with_untracked(|s| *s) {
+                if tabs1.with_untracked(|list| list.len() > 1)
+                    && let Some(tab) = tabs1.with_untracked(|list| list.last().cloned())
+                {
+                    let id = tab.id.clone();
+                    tabs1.update(|list| {
+                        list.pop();
+                    });
+                    tabs2.update(|list| list.push(tab));
+                    selected2.set(id);
+                }
+                split_on.set(true);
+            }
+            // Adopt the requested direction either way; the (on, vertical)
+            // switch key re-renders the divider.
+            split_vertical.set(vertical);
+        })
+    };
+
+    let toggle_commune = {
+        let visible = commune_visible.clone();
+        let placed = commune_placed.clone();
+        Rc::new(move || {
+            let showing = visible.with_untracked(|v| *v);
+            if !showing {
+                placed.set(true);
+            }
+            visible.set(!showing);
+        })
+    };
+    // Communion lands with the panel increment (M03); its pill carries the
+    // settled entry semantics already.
+    let toggle_communion = Rc::new(|| {});
+
+    // ---- palette --------------------------------------------------------
+    let commands = vec![
+        PaletteCommand::new("settings", "设置").shortcut("Ctrl+,"),
+        PaletteCommand::new("split-right", "在右侧分割").shortcut("Ctrl+\\"),
+        PaletteCommand::new("split-down", "在下侧分割"),
+        PaletteCommand::new("new-terminal", "新建终端"),
+        PaletteCommand::new("focus-files", "打开 Files 视图"),
+        PaletteCommand::new("new-workspace", "新建未命名工作区"),
+        PaletteCommand::new("dup-workspace", "复制当前为新工作区"),
+        PaletteCommand::new("toggle-commune", "切换 Commune 面板"),
+        PaletteCommand::new("toggle-communion", "切换 Communion 面板"),
+    ];
+    let run = {
+        let open_settings = open_settings.clone();
+        let open_files = open_files.clone();
+        let new_terminal = new_terminal.clone();
+        let run_split = run_split.clone();
+        let new_workspace = new_workspace.clone();
+        let duplicate_workspace = duplicate_workspace.clone();
+        let toggle_commune = toggle_commune.clone();
+        let toggle_communion = toggle_communion.clone();
+        move |id: &str| match id {
+            "settings" => open_settings(),
+            "split-right" => run_split(false),
+            "split-down" => run_split(true),
+            "new-terminal" => new_terminal(),
+            "focus-files" => open_files(),
+            "new-workspace" => new_workspace(),
+            "dup-workspace" => duplicate_workspace(),
+            "toggle-commune" => toggle_commune(),
+            "toggle-communion" => toggle_communion(),
+            _ => {}
+        }
+    };
+
+    // ---- header --------------------------------------------------------
+    let header = {
+        let ws_entries_sig = ws_entries.clone();
+        let ws_current_sig = ws_current.clone();
+        let key_entries = ws_entries.clone();
+        let item_entries = ws_entries.clone();
+        let pick_current = ws_current.clone();
+        let pick = switch_workspace.clone();
+        let status = status.clone();
+        let palette_open = palette_open.clone();
+        row()
+            .w_full()
+            .h(tok::chrome::HEADER_HEIGHT as f32)
+            .px(14.)
+            .gap(10.)
+            .items_center()
+            .bg(rgba(0x1a1e269e))
+            .backdrop_blur(tok::material::BLUR_MD_PX as f32)
+            .child(chrome::lights())
+            .child(chrome::avatar_menu(
+                avatar_open,
+                Rc::new(|| {
+                    println!("REMOTE connect (§3.8 slide-over lands with the remote increment)")
+                }),
+                Rc::new(|| {
+                    println!("REMOTE accept (§3.8 slide-over lands with the remote increment)")
+                }),
+                open_settings.clone(),
+                Rc::new(|| println!("SIGNOUT")),
+            ))
+            .child(keyed(
+                move || key_entries.get().iter().map(|entry| entry.id.clone()).collect::<Vec<_>>(),
+                move |id: String, _cx: &mut Context| {
+                    let entries = item_entries.clone();
+                    let current = pick_current.clone();
+                    let pick = pick.clone();
+                    let name = entries
+                        .with_untracked(|list| {
+                            list.iter().find(|entry| entry.id == id).map(|entry| entry.name.clone())
+                        })
+                        .unwrap_or_else(|| id.clone());
+                    let active = current.with_untracked(|c| *c == id);
+                    chrome::ws_tab(name, active, move || pick(id.clone()))
+                },
+            ))
+            .child(chrome::ws_dropdown(
+                ws_open,
+                ws_entries_sig,
+                ws_current_sig,
+                switch_workspace,
+                new_workspace,
+                duplicate_workspace,
+                renaming,
+                rename_name,
+                rename_workspace,
+            ))
+            .child(chrome::agent_pill("◆ Commune", {
+                let toggle = toggle_commune.clone();
+                move || toggle()
+            }))
+            .child(chrome::agent_pill("✦ Communion", {
+                let toggle = toggle_communion.clone();
+                move || toggle()
+            }))
+            .child(
+                row().gap(6.).items_center().child(chrome::status_dot()).child(
+                    text_signal({
+                        let status = status.clone();
+                        move || {
+                            let note = status.get();
+                            if note.is_empty() { "就绪".to_string() } else { note }
+                        }
+                    })
+                    .text_size(tok::font::UI_SIZE_XS as f32)
+                    .text_color(rgb(crate::panes::tok_rgb(tok::color::FG_MUTED))),
+                ),
+            )
+            .child(div().grow())
+            .child(chrome::kbd("⌘⇧P").on_click({
+                let palette_open = palette_open.clone();
+                move || {
+                    palette_open.set(true);
+                }
+            }))
+    };
+
+    // ---- body: commune singleton panel (left column) over the editor -----
+    let body = switch(
+        {
+            let commune_visible = commune_visible.clone();
+            move || commune_visible.get()
+        },
+        {
+            let panel_width = panel_width.clone();
+            let pane1_tabs = pane1_tabs.clone();
+            let pane1_selected = pane1_selected.clone();
+            let pane2_tabs = pane2_tabs.clone();
+            let pane2_selected = pane2_selected.clone();
+            let split_on = split_on.clone();
+            let split_vertical = split_vertical.clone();
+            let divider = divider.clone();
+            let terminals = terminals.clone();
+            let on_close = on_close.clone();
+            move |visible: bool, _cx: &mut Context| {
+                // Built inside the closure: views are consumed per render.
+                let leaf = |tabs: Signal<Vec<UiTab>>,
+                            selected: Signal<String>,
+                            terminals: &Terminals,
+                            on_close: &CloseTabFn| {
+                    column()
+                        .w_full()
+                        .h_full()
+                        .child(tab_strip(
+                            tabs.clone(),
+                            selected.clone(),
+                            Rc::new(|_| {}),
+                            on_close.clone(),
+                        ))
+                        .child(leaf_content(tabs, selected, terminals.clone()).grow().w_full())
+                };
+                let editor = switch(
+                    {
+                        let split_on = split_on.clone();
+                        let split_vertical = split_vertical.clone();
+                        move || (split_on.get(), split_vertical.get())
+                    },
+                    {
+                        let pane1_tabs = pane1_tabs.clone();
+                        let pane1_selected = pane1_selected.clone();
+                        let pane2_tabs = pane2_tabs.clone();
+                        let pane2_selected = pane2_selected.clone();
+                        let divider = divider.clone();
+                        let terminals = terminals.clone();
+                        let on_close = on_close.clone();
+                        move |(on, vertical): (bool, bool), _cx: &mut Context| {
+                            let first = leaf(
+                                pane1_tabs.clone(),
+                                pane1_selected.clone(),
+                                &terminals,
+                                &on_close,
+                            );
+                            if !on {
+                                return first;
+                            }
+                            let second = leaf(
+                                pane2_tabs.clone(),
+                                pane2_selected.clone(),
+                                &terminals,
+                                &on_close,
+                            );
+                            split(
+                                divider.clone(),
+                                SplitOptions {
+                                    vertical,
+                                    min: if vertical { 140. } else { 240. },
+                                    max: if vertical { 640. } else { 900. },
+                                    label: Some(
+                                        if vertical { "下方高度" } else { "右侧宽度" }.to_string(),
+                                    ),
+                                    ..Default::default()
+                                },
+                                first,
+                                second,
+                            )
+                        }
+                    },
+                );
+                if !visible {
+                    return editor;
+                }
+                let panel = column()
+                    .w_full()
+                    .h_full()
+                    .p(14.)
+                    .gap(10.)
+                    .child(
+                        text("COMMUNE · 公社")
+                            .text_size(tok::font::UI_SIZE_XS as f32)
+                            .letter_spacing(1.6)
+                            .text_color(rgb(crate::panes::tok_rgb(tok::color::FG_MUTED))),
+                    )
+                    .child(
+                        text("成员 | 历史 双 tab · 单例面板（§3.9）")
+                            .text_size(tok::font::UI_SIZE_SM as f32)
+                            .text_color(rgb(crate::panes::tok_rgb(tok::color::FG_DEFAULT))),
+                    )
+                    .child(
+                        text("面板内容随 Commune 增量落地；位置与显示随结构持久化")
+                            .text_size(tok::font::UI_SIZE_XS as f32)
+                            .text_color(rgb(crate::panes::tok_rgb(tok::color::FG_FAINT))),
+                    );
+                split(
+                    panel_width.clone(),
+                    SplitOptions {
+                        vertical: false,
+                        min: 200.,
+                        max: 420.,
+                        label: Some("Commune 宽度".to_string()),
+                        ..Default::default()
+                    },
+                    panel,
+                    editor,
+                )
+            }
+        },
+    );
+
+    let root = column()
+        .w_full()
+        .h_full()
+        .bg(rgb(crate::panes::tok_rgb(tok::color::BG_CANVAS)))
+        .child(header)
+        .child(body.grow().w_full().flex_basis(0.))
+        .child(command_palette(palette_open.clone(), move || commands.clone(), run))
+        .on_event({
+            let palette_open = palette_open.clone();
+            let open_settings = open_settings.clone();
+            let run_split = run_split.clone();
+            move |cx| {
+                if cx.phase == EventPhase::Bubble
+                    && let InputEvent::KeyDown { key: Key::Character(c), modifiers, .. } = &cx.event
+                    && modifiers.control
+                    && !palette_open.get()
+                    && (c == "k" || (modifiers.shift && c == "p"))
+                {
+                    palette_open.set(true);
+                    cx.prevent_default();
+                } else if cx.phase == EventPhase::Bubble
+                    && let InputEvent::KeyDown { key: Key::Character(c), modifiers, .. } = &cx.event
+                    && modifiers.control
+                    && c == ","
+                {
+                    open_settings();
+                    cx.prevent_default();
+                } else if cx.phase == EventPhase::Bubble
+                    && let InputEvent::KeyDown { key: Key::Character(c), modifiers, .. } = &cx.event
+                    && modifiers.control
+                    && c == "\\"
+                {
+                    run_split(false);
+                    cx.prevent_default();
+                }
+            }
+        });
+
+    let view = cx.render(root);
+
+    // Keyboard shortcuts need a focused node; the workspace dropdown anchor
+    // is the first focusable chrome element.
+    if let Some(node) = view.find("ws-more") {
+        cx.ui.input.focus(&cx.ui.scene, Some(node));
+    }
+
+    // Save structure on close (§3.6: normal-close write).
+    {
+        let gather = gather.clone();
+        let path = layout_path();
+        cx.on_closed(move || {
+            let state = gather();
+            let bytes = layout::save(&state);
+            if let Some(parent) = path.parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            match std::fs::write(&path, bytes) {
+                Ok(()) => println!("LAYOUT saved path={}", path.display()),
+                Err(error) => println!("LAYOUT save-failed path={} error={error}", path.display()),
+            }
+        });
+    }
+
+    println!("READY");
+    if let Some(seconds) =
+        zgx::env::var("ZGX_SECONDS").ok().and_then(|value| value.parse::<f64>().ok())
+        && seconds > 0.0
+    {
+        let window = cx.window.clone();
+        cx.tasks.spawn(async move {
+            zgx::timer::sleep(Duration::from_secs_f64(seconds)).await;
+            window.close();
+        });
+    }
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -28,6 +707,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             ..Default::default()
         })
         .run(|cx| {
-            cx.render(shell());
+            build(cx);
         })
 }

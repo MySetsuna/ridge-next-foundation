@@ -77,10 +77,11 @@ pub mod space {
 
 /// Corner radii (`radius.*`, px).
 pub mod radius {
-    pub const SM: u16 = 3;
-    pub const MD: u16 = 6;
-    pub const LG: u16 = 10;
-    pub const XL: u16 = 14;
+    // Settled scale (CHG-019): 4/8/12/16 — same-level elements share one arc.
+    pub const SM: u16 = 4;
+    pub const MD: u16 = 8;
+    pub const LG: u16 = 12;
+    pub const XL: u16 = 16;
     pub const FULL: u16 = 999;
 }
 
@@ -134,17 +135,16 @@ pub mod focus {
 /// Shell size constants (`chrome.*`, px) — tokenized initial values, never hard-coded in views.
 pub mod chrome {
     pub const HEADER_HEIGHT: u16 = 44;
-    pub const RAIL_WIDTH: u16 = 52;
+    // `chrome.rail.width` removed: IA v3 abolishes the Dock/rail (CHG-019).
     pub const SIDEBAR_WIDTH_DEFAULT: u16 = 260;
     pub const SIDEBAR_WIDTH_MIN: u16 = 180;
     pub const SIDEBAR_WIDTH_MAX: u16 = 480;
-    pub const TAB_HEIGHT: u16 = 34;
-    pub const PANE_HEADER_HEIGHT: u16 = 9;
+    /// Pane header = the tab-strip row; both were unified at 28px (CHG-019).
+    pub const TAB_HEIGHT: u16 = 28;
+    pub const PANE_HEADER_HEIGHT: u16 = 28;
 }
 
-/// Glass material layer (`material.*`) — **[exploration]**: prototype direction
-/// approved for trial in the prototype; backports into `design-system.md` via a
-/// future CHG before it counts as settled.
+/// Glass material layer (`material.*`) — settled (CHG-016, design-system §1.11).
 pub mod material {
     pub const BLUR_SM_PX: u16 = 8;
     pub const BLUR_MD_PX: u16 = 20;
@@ -155,9 +155,9 @@ pub mod material {
     pub const TERMINAL_SURFACE_OPACITY: f32 = 0.92;
 
     pub const TINT: &str = "rgba(79,140,255,0.07)";
-    pub const EDGE: &str = "rgba(255,255,255,0.14)";
-    pub const EDGE_STRONG: &str = "rgba(255,255,255,0.28)";
-    pub const SHADOW: &str = "0 12px 40px rgba(0,0,0,0.45)";
+    pub const EDGE: &str = "rgba(255,255,255,0.10)";
+    pub const EDGE_STRONG: &str = "rgba(255,255,255,0.22)";
+    pub const SHADOW: &str = "0 24px 70px rgba(0,0,0,0.5)";
 }
 
 #[cfg(test)]
@@ -193,13 +193,15 @@ mod tests {
             assert!(c.as_bytes()[0] == b'#');
             k += 1;
         }
-        // chrome initial values match the design doc
+        // chrome initial values match the design doc (CHG-019)
         assert!(chrome::HEADER_HEIGHT == 44);
-        assert!(chrome::RAIL_WIDTH == 52);
-        assert!(chrome::PANE_HEADER_HEIGHT == 9);
-        assert!(chrome::TAB_HEIGHT == 34);
+        assert!(chrome::PANE_HEADER_HEIGHT == 28);
+        assert!(chrome::TAB_HEIGHT == 28);
         assert!(chrome::SIDEBAR_WIDTH_MIN < chrome::SIDEBAR_WIDTH_DEFAULT);
         assert!(chrome::SIDEBAR_WIDTH_DEFAULT < chrome::SIDEBAR_WIDTH_MAX);
+        // settled radius scale (CHG-019): strictly increasing 4/8/12/16
+        assert!(radius::SM == 4 && radius::MD == 8 && radius::LG == 12 && radius::XL == 16);
+        assert!(radius::SM < radius::MD && radius::MD < radius::LG && radius::LG < radius::XL);
         // glass material stays translucent; terminal surface is the deeper one
         assert!(material::SURFACE_OPACITY > 0.0 && material::SURFACE_OPACITY < 1.0);
         assert!(material::TERMINAL_SURFACE_OPACITY > material::SURFACE_OPACITY);

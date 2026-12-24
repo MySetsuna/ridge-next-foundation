@@ -222,7 +222,7 @@ M01 单密度：控件高度 `density.control.height`、列表行 `density.row.h
 
 ## 8. 待核验假设
 
-- zgx 主题/样式绑定机制（§2.3）：影响实现方式，不影响本规范的 token 定义。
-- zgx 原生菜单能力（product-ux §3.1）：影响"原生菜单渐进增强"是否可做。
+- zgx 主题/样式绑定机制（§2.3）：**已核验（CHG-021）**——zgx 提供 `Themed<T>` / `theme_scope` 与 `Into<Themed<Color>>` 绑定，token 常量直接喂 `rgb()/rgba()`；M01 单主题（dark 基准）走常量路径，主题切换沿 theme 系统。
+- zgx 原生菜单能力（product-ux §3.1）：**已核验（CHG-021）——能力具备**：`Application::set_menus(Vec<AppMenu>)` 应用菜单栏 + `show_context_menu` 右键菜单；按"渐进增强"原则后置采用（命令面板与共享 `menu` 组件是正式路径）。
 - 屏幕阅读器端到端验证：M01 按实测证据定级，不在本规范承诺。
-- zgx 背景模糊（backdrop blur / saturate）渲染能力：影响 `material.blur` 的实现路径；`material.*` token 与使用边界已定版（§1.11），绑定机制待核验。
+- zgx 背景模糊（backdrop blur / saturate）渲染能力：**已核验（CHG-021）**——`.backdrop_blur()` 可用，scene/video 层有 backdrop 测试与基准；`material.*` 使用边界已定版（§1.11）。
