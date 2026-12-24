@@ -2,7 +2,9 @@
 //!
 //! Semantics are fixed by `docs/design/product-ux.md` §3.6:
 //! - restore rebuilds structure (dock order/selection/visibility/width, split
-//!   flag, pane ratio, per-pane view-stack tabs + selection) and never carries
+//!   flag, pane ratio, per-pane view-stack tabs + selection, singleton agent
+//!   panel placement/visibility, Communion selected group, history display
+//!   mode, roster sort/pin prefs — the §3.7 落盘 set) and never carries
 //!   process state — process truth comes from the kernel at runtime;
 //! - a missing file is a fresh start (default layout, no user-visible report);
 //! - corrupt JSON falls back to the default layout while surfacing the raw
@@ -20,6 +22,11 @@ use serde::{Deserialize, Serialize};
 pub const LAYOUT_VERSION: u32 = 1;
 
 /// A persisted workspace layout (structure only).
+///
+/// The view-state fields added in CHG-018 (singleton panel placement,
+/// Communion selected group, history mode, roster prefs) are structure too
+/// per §3.6/§3.7: they reference pane positions and structural ids only —
+/// never processes, sessions or other runtime state.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LayoutState {
     pub version: u32,
@@ -30,6 +37,23 @@ pub struct LayoutState {
     pub pane_ratio: f64,
     /// Leaves of the split tree, in visual order.
     pub panes: Vec<PaneLayout>,
+    /// Singleton panel Commune: placement + visibility (§3.7/§3.9).
+    #[serde(default)]
+    pub commune_panel: AgentPanelState,
+    /// Singleton panel Communion: placement + visibility (§3.7/§3.9).
+    #[serde(default)]
+    pub communion_panel: AgentPanelState,
+    /// Currently selected Communion group id (§3.6 选中组); structural id,
+    /// `None` = no selection. Default `None`.
+    #[serde(default)]
+    pub communion_selected_group: Option<String>,
+    /// History display three-state persisted with the layout (§3.7 落盘).
+    /// Default [`HistoryMode::GroupedByCwd`] (prototype behavior).
+    #[serde(default)]
+    pub history_mode: HistoryMode,
+    /// Roster sort/pin preferences (§3.7 落盘).
+    #[serde(default)]
+    pub roster_prefs: RosterPrefs,
 }
 
 /// Dock (icon rail + sidebar) structure.
@@ -70,6 +94,99 @@ pub enum TabKind {
     File,
     Chat,
     Communion,
+}
+
+/// Where a singleton agent panel docks in the split tree (§3.7).
+///
+/// Chosen representation: a small enum instead of a direct index into
+/// [`LayoutState::panes`] because the §3.7 default target — the leftmost
+/// *sidebar-width* leaf shared with the Files sidebar — is a logical column,
+/// not a stable leaf index (drag-dock reorders/splits leaves). Wire form is
+/// snake_case: `"left_column"`, `{"leaf": 2}`, `"right_column"`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PanelPlacement {
+    /// The leftmost sidebar-width column — §3.7 default dock target.
+    LeftColumn,
+    /// A specific leaf, indexing [`LayoutState::panes`] in visual order.
+    Leaf(usize),
+    /// The rightmost column (mirror of [`PanelPlacement::LeftColumn`]).
+    RightColumn,
+}
+
+/// Placement + visibility of one singleton agent panel (Commune / Communion).
+///
+/// Default = not placed and hidden (fresh start, §3.9). Hiding the panel
+/// keeps `placement` — "数据不灭": the remembered position survives toggles.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct AgentPanelState {
+    /// Where the panel docks when shown; `None` = never placed. A visible
+    /// panel without a placement renders at the §3.7 default (left column)
+    /// and persists the resolved placement.
+    #[serde(default)]
+    pub placement: Option<PanelPlacement>,
+    /// Whether the panel is currently shown in this workspace (§3.9 pill
+    /// toggle).
+    #[serde(default)]
+    pub visible: bool,
+}
+
+/// History display three-state persisted with the layout (§3.7 落盘).
+///
+/// Wire values are lowercase strings: `"flat"`, `"cwd"`, `"agent"`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum HistoryMode {
+    /// One flat, ungrouped list.
+    #[serde(rename = "flat")]
+    Flat,
+    /// Grouped by working directory — prototype default (§3.7).
+    #[serde(rename = "cwd")]
+    GroupedByCwd,
+    /// Grouped by agent.
+    #[serde(rename = "agent")]
+    GroupedByAgent,
+}
+
+impl Default for HistoryMode {
+    /// Matches the prototype: history defaults to grouped-by-cwd.
+    fn default() -> Self {
+        HistoryMode::GroupedByCwd
+    }
+}
+
+/// Roster group ordering preference.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum GroupSort {
+    /// Pinned groups first, then the active order (default).
+    #[default]
+    PinnedFirst,
+    /// Most recently active first.
+    RecentActive,
+    /// Alphabetical by name.
+    Name,
+}
+
+/// Roster member ordering preference.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum MemberSort {
+    /// Most recently active first (default).
+    #[default]
+    RecentActive,
+    /// Alphabetical by name.
+    Name,
+}
+
+/// Roster sort/pin preferences persisted with the layout (§3.7 落盘).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct RosterPrefs {
+    /// How groups are ordered.
+    pub group_sort: GroupSort,
+    /// How members inside a group are ordered.
+    pub member_sort: MemberSort,
+    /// Pinned group ids, in pin order (structural ids, §3.6).
+    pub pinned_groups: Vec<String>,
 }
 
 /// Why a load fell back to the default layout.
@@ -134,6 +251,13 @@ impl LayoutState {
                 tabs: vec![TabRef { id: "terminal-1".to_string(), kind: TabKind::Terminal }],
                 selected: Some("terminal-1".to_string()),
             }],
+            // CHG-018 view-state defaults: panels not placed/hidden, no
+            // selected group, grouped-by-cwd history, unpinned roster.
+            commune_panel: AgentPanelState::default(),
+            communion_panel: AgentPanelState::default(),
+            communion_selected_group: None,
+            history_mode: HistoryMode::GroupedByCwd,
+            roster_prefs: RosterPrefs::default(),
         }
     }
 }
@@ -192,6 +316,9 @@ mod tests {
                     selected: Some("c-c".into()),
                 },
             ],
+            // New view-state fields start at their fresh() defaults; the
+            // dedicated view-state roundtrip test covers non-default values.
+            ..LayoutState::fresh()
         }
     }
 
@@ -277,6 +404,16 @@ mod tests {
             "width",
             "tabs",
             "kind",
+            // CHG-018 view-state fields — still structure-only (§3.6/§3.7).
+            "commune_panel",
+            "communion_panel",
+            "placement",
+            "communion_selected_group",
+            "history_mode",
+            "roster_prefs",
+            "group_sort",
+            "member_sort",
+            "pinned_groups",
         ];
         for key in keys {
             assert!(
@@ -303,5 +440,73 @@ mod tests {
             let back: TabRef = serde_json::from_str(&json).unwrap();
             assert_eq!(back.kind, kind);
         }
+    }
+
+    #[test]
+    fn view_state_roundtrips_identically() {
+        let mut state = sample_state();
+        state.commune_panel =
+            AgentPanelState { placement: Some(PanelPlacement::LeftColumn), visible: true };
+        state.communion_panel =
+            AgentPanelState { placement: Some(PanelPlacement::Leaf(1)), visible: false };
+        state.communion_selected_group = Some("g-7".into());
+        state.history_mode = HistoryMode::Flat;
+        state.roster_prefs = RosterPrefs {
+            group_sort: GroupSort::RecentActive,
+            member_sort: MemberSort::Name,
+            pinned_groups: vec!["g-1".into(), "g-2".into()],
+        };
+        match load(&save(&state)) {
+            LoadOutcome::Restored(restored) => assert_eq!(*restored, state),
+            other => panic!("expected restore, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn legacy_layout_without_view_state_loads_defaults() {
+        // A pre-CHG-018 saved layout carries only the original five keys;
+        // the view-state fields must deserialize to their defaults (§3.6).
+        let raw = br#"{"version":1,"dock":{"items":[],"selected":null,"width":260},"split":false,"pane_ratio":0.5,"panes":[]}"#;
+        let state = match load(raw) {
+            LoadOutcome::Restored(state) => *state,
+            other => panic!("expected restore, got {other:?}"),
+        };
+        assert_eq!(state.commune_panel, AgentPanelState::default());
+        assert_eq!(state.communion_panel, AgentPanelState::default());
+        assert_eq!(state.communion_selected_group, None);
+        assert_eq!(state.history_mode, HistoryMode::GroupedByCwd);
+        assert_eq!(state.roster_prefs, RosterPrefs::default());
+    }
+
+    #[test]
+    fn history_mode_wire_values_are_lowercase() {
+        for (mode, wire) in [
+            (HistoryMode::Flat, "flat"),
+            (HistoryMode::GroupedByCwd, "cwd"),
+            (HistoryMode::GroupedByAgent, "agent"),
+        ] {
+            let json = serde_json::to_string(&mode).unwrap();
+            assert_eq!(json, format!("\"{wire}\""), "wire form of {mode:?}");
+            let back: HistoryMode = serde_json::from_str(&json).unwrap();
+            assert_eq!(back, mode);
+        }
+    }
+
+    #[test]
+    fn fresh_defaults_for_view_state() {
+        let ws = LayoutState::fresh();
+        // Panels: not placed and hidden (§3.9 fresh start).
+        assert_eq!(ws.commune_panel.placement, None);
+        assert!(!ws.commune_panel.visible);
+        assert_eq!(ws.communion_panel.placement, None);
+        assert!(!ws.communion_panel.visible);
+        // No Communion selection yet.
+        assert_eq!(ws.communion_selected_group, None);
+        // History defaults to grouped-by-cwd (prototype behavior).
+        assert_eq!(ws.history_mode, HistoryMode::GroupedByCwd);
+        // Roster: pinned-first groups, recent-active members, no pins.
+        assert_eq!(ws.roster_prefs.group_sort, GroupSort::PinnedFirst);
+        assert_eq!(ws.roster_prefs.member_sort, MemberSort::RecentActive);
+        assert!(ws.roster_prefs.pinned_groups.is_empty());
     }
 }
