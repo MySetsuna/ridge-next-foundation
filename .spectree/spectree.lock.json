@@ -1,25 +1,23 @@
 {
   "version": 1,
-  "changeId": "CHG-018",
-  "specHash": "62efae336fd87a06597cc33feba8b92561914855a40393e689dc9c2b3a058e01",
+  "changeId": "CHG-019",
+  "specHash": "660760ff0b46952f80b7a850398b24295acf625e407153fae215d927a9ef23fb",
   "units": [
     {
-      "id": "L2-SHELL-002",
+      "id": "L2-PRODUCT-DESIGN-001",
       "level": "L2",
-      "nodeHash": "81b2ac05b548a91c34c8116866d69ec0c088c8d0e2f480ca48dcf20531f39cb7",
+      "nodeHash": "a42cce139b317509ab341eb42686126ebef2266f6c32098086760da31c67e3f2",
       "codeTargets": [
-        "crates/ridge-core/src/layout.rs",
-        "crates/ridge-core/src/commune.rs",
-        "crates/ridge-core/src/lib.rs"
+        "docs/design/product-ux.md",
+        "docs/design/design-system.md"
       ],
       "testTargets": [],
-      "status": "DRAFT"
+      "status": "LOCKED"
     }
   ],
   "allowedPaths": [
-    "crates/ridge-core/src/commune.rs",
-    "crates/ridge-core/src/layout.rs",
-    "crates/ridge-core/src/lib.rs"
+    "docs/design/design-system.md",
+    "docs/design/product-ux.md"
   ],
   "testCommand": [
     "cargo",
@@ -62,7 +60,8 @@
     "changes/CHG-015.md": "1f804aefba9ae2de8e0d4ad2fa710c39fc2c86fe44ba40b336102fe59c5b58c0",
     "changes/CHG-016.md": "23980b43e66a9311684783daa04eedba20f70c0368eb7833b43c65fb24181764",
     "changes/CHG-017.md": "e73fc55436e2b0fafbf5ec81225d8d92c7ac4f75a05204e35c6222125542970a",
-    "changes/CHG-018.md": "09f035116f92b5c2a7375e9a4c65fe129249688fbea316b60c4fd76ac00b8553",
+    "changes/CHG-018.md": "7eed715d3e16abab0bac1ada0956bdc7c77f9d5f85a014eb1bf488dec8735c53",
+    "changes/CHG-019.md": "2b479d15f87b45f0a02def6ceb843a50d797ef0463ebb9b176f2abd702561025",
     "crates/ridge-core/Cargo.toml": "d59864971469015b41baa35df7fa1e5dfe3cdc33cc8ae84a63c4d2c04ea3c5e6",
     "crates/ridge-core/src/commune.rs": "30ffabaab971f8ac3206d2bb7d3ce1666c01d7ff352968f34c23a4c567728d48",
     "crates/ridge-core/src/events.rs": "59ef80d9276504e1e659a89687aabfb1b6823f4af031fb04747bca2e35d0a195",
@@ -80,8 +79,8 @@
     "docs/decisions/ADR-0001-zgx-as-native-gui.md": "bb421c9feee19741f1ca3af1168e211ee2e65f1345d38b82d224eea6a4abca82",
     "docs/decisions/ADR-0002-terminal-boundary.md": "d1106ca4465f293928c057589ed1659d0960ca5c5500c763a51590673778ad0f",
     "docs/decisions/ADR-0003-runtime-authority.md": "afe7d86eedbf8e8af939deda11891894853fd2efdeb6f1bebb520e5b520c5153",
-    "docs/design/design-system.md": "06ca9f374989d754e8cc24ea55d16383c292b020409c06c76b92dc51b3590aa1",
-    "docs/design/product-ux.md": "d52728c3a85feca01a79ad5a09b36760b5540a2efe054950348e6d1c5537ee08",
+    "docs/design/design-system.md": "956a98970bb0e6d520c5ec7324ac106d240038fa37e8096d0ee47ec6a42570d5",
+    "docs/design/product-ux.md": "81fd9d5fdfbf19c423fc9e75d8e496ff1c92c571ff878ef96aad5873b6c0224d",
     "docs/design/README.md": "9ab6f3762f86f96991bffb12ebf2974b8f8e6d3d46bf4c466477afb75e3351d0",
     "docs/development/build-and-test.md": "8905c4d9fb2c510c8d80723bf9cea0a077c83fe3150e07cd660ce41a99d43aad",
     "docs/development/design-system.md": "919e50c0c2cb727f4513394aaad120165e9d129d76a98f8184de56b051747d26",
@@ -111,7 +110,7 @@
     "specs/l2-baseline-001.md": "4f8a3a9e8e506a989fa841ba969e6a4f2a73e4b9a25ba6443fe7c7808b493326",
     "specs/l2-local-zgx-001.md": "0ebb4b00757201a379afbacd5f889f0d0859b13a18d7eb6d4d06904d16dcdbb5",
     "specs/l2-perf-001.md": "273a846003d14cd52311ba0ff3c1f9920ca29c048b822fbea88464978fbf839d",
-    "specs/l2-product-design-001.md": "a8a04428ad94a2de1692d85495ef49a30cb2e75f91a8b09120be25011919fd23",
+    "specs/l2-product-design-001.md": "a3e07e994e0452a1ac10e388ede9a6e335e9edaee30bdf2ab594b55b8a257390",
     "specs/l2-pty-matrix-001.md": "91701645caba4de0a7dc70cc3eec81b47d94498797d07c0e883b224d635b4b96",
     "specs/l2-pty-matrix-002.md": "e63bb8e0a7a4f3d997f7394642a40f7efd8e22604b04ab2e1a31669d79f587ca",
     "specs/l2-pty-matrix-003.md": "189d2c566de59ea08428ad2dacd7fdd1fecba66bec4c378a49045db6602e30d5",
@@ -124,6 +123,6 @@
     "specs/l2-zgx-compat-001.md": "ef6e102075f218f903897af2519528b0556a85a34a08a642ac5a5f9d33daef8a",
     "specs/project.md": "f3552fd03e092f4e41c2c7c89cd1b9daf79468283df043a51ea06123eed022f5"
   },
-  "buildId": "BUILD-5fb0153e4577",
-  "manifestHash": "5fb0153e4577676a7242399ec87ce5d2373531cffedb9bb7b5ce851f04934c91"
+  "buildId": "BUILD-3e66b4609b6c",
+  "manifestHash": "3e66b4609b6c5816fe1524fdcb0b208e2825c6aff62ab803c5ff007c6fab6d47"
 }

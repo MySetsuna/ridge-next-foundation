@@ -1,6 +1,6 @@
 # Ridge Next 设计系统规范
 
-批准状态与依据：`specs/l2-product-design-001`（CHG-010）。批准不等于已实现；证据等级 STATIC。本文件是 token、主题与组件视觉规格的**唯一定义处**；产品行为与交互语义见 [`product-ux.md`](product-ux.md)，规范性不变量见 `specs/l2-product-design-001.md`。
+批准状态与依据：`specs/l2-product-design-001`（CHG-010；`material.*` CHG-016；视觉语言与过场 CHG-019）。批准不等于已实现；证据等级 STATIC。本文件是 token、主题与组件视觉规格的**唯一定义处**；产品行为与交互语义见 [`product-ux.md`](product-ux.md)，规范性不变量见 `specs/l2-product-design-001.md`。
 
 ## 0. 原则
 
@@ -9,6 +9,8 @@
 - 终端排版独立于 UI 排版（字号/字体族是用户设置，见 `product-ux.md` §4.3）。
 - M01 单密度；密度档位是后续候选，不提前实现。
 - Dock/tabs/split 抽象已由 M00.3 spike 验证，允许进入规范。
+- **无直角（CHG-019）**：任何可见元素不得被边线裁出硬直角——容器内**禁用通铺分割线**（edge-to-edge 的 border-top/bottom/right）；分隔一律用**间距**或**底色分层**；确需线时只允许内缩短线（两端浮在 padding 内）。圆角刻度只取 `radius.*`，同级元素弧度一致。
+- **简约不简单（CHG-019）**：行与卡片默认**无描边**（底色 + 圆角 + 留白分层）；徽章降级为纯文字/点；气泡无描边；宁可少放信息，字阶与留白承担层级。
 
 ## 1. Token 体系
 
@@ -71,14 +73,16 @@
 
 | space | 值 | | radius | 值 |
 |---|---|---|---|---|
-| `space.1` | 2px | | `radius.sm` | 3px |
-| `space.2` | 4px | | `radius.md` | 6px |
-| `space.3` | 6px | | `radius.lg` | 10px |
-| `space.4` | 8px | | `radius.xl` | 14px |
+| `space.1` | 2px | | `radius.sm` | 4px |
+| `space.2` | 4px | | `radius.md` | 8px |
+| `space.3` | 6px | | `radius.lg` | 12px |
+| `space.4` | 8px | | `radius.xl` | 16px |
 | `space.5` | 12px | | `radius.full` | 999px |
 | `space.6` | 16px | | | |
 | `space.7` | 24px | | | |
 | `space.8` | 32px | | | |
+
+> radius 刻度 4/8/12/16 为 CHG-019 定版（与原型一致）；所有散值半径一律归一到本表。
 
 ### 1.6 font
 
@@ -116,15 +120,16 @@
 | `focus.offset` | 2px |
 | `focus.color` | 默认取 `color.accent.default`，可被主题独立覆盖 |
 
-### 1.10 chrome — 壳尺寸常量（初始值）
+### 1.10 chrome — 壳尺寸常量（CHG-019 修订）
 
 | token | 初始值 | 说明 |
 |---|---|---|
-| `chrome.header.height` | 44px | 沿用旧产品初始值 |
-| `chrome.rail.width` | 52px | Dock 图标栏，沿用旧产品初始值 |
-| `chrome.sidebar.width.default / min / max` | 260 / 180 / 480 px | |
-| `chrome.tab.height` | 34px | leaf 视图栈 tab 条（新定初始值） |
-| `chrome.pane.header.height` | 9px | pane 标题条，沿用旧产品初始值 |
+| `chrome.header.height` | 44px | 窗口 header（窗口控制 + 头像 + 工作区 tabs + pills + 状态） |
+| `chrome.tab.height` | 28px | **pane header = tab 条**（悬浮圆角 tab 所在行；CHG-019 由 34px 降高） |
+| `chrome.pane.header.height` | 28px | 与 `chrome.tab.height` 合一——pane 头即 tab 条 |
+| `chrome.sidebar.width.default / min / max` | 260 / 180 / 480 px | 视图 pane（如 Files 视图）的默认/最小/最大宽；**非常驻侧栏**（IA v3） |
+
+已废除（IA v3，CHG-019）：`chrome.rail.width`——左侧 Dock / rail 整体废除，无对应元素。
 
 所有值都是 token 化初始值，实现可调整；调整只改本表，不允许在视图里写死。
 
@@ -178,7 +183,8 @@ zgx 是 retained-mode 原生 GUI，**没有 CSS 变量机制**；token/主题如
 ## 3. 排版
 
 - UI 排版：`font.ui.*`；正文默认 `font.ui.size.md`（13px），辅助信息 `sm/xs`，标题 `lg/xl`。
-- 代码排版：`font.code.*`（编辑器与命令输出）。
+- **字阶层级（CHG-019）**：同一屏至少三级可辨——小节标签 `xs`（11px、600、字距 .14em、muted）/ 卡片与行标题 `sm`（12–13px、600）/ 正文 `sm–md`、注释 `xs`（faint）。禁止满屏同号同重；层级优先用字阶与留白承担，不靠边框堆叠。
+- 代码排版：`font.code.*`（编辑器与命令输出）；pane header 的 OSC·cwd 标题行用 code 族缩至 10–11px。
 - **终端排版独立**：终端字体族/字号由用户设置驱动（`product-ux.md` §4.3），不走 `font.ui/code`。
 
 ## 4. 密度
@@ -190,6 +196,14 @@ M01 单密度：控件高度 `density.control.height`、列表行 `density.row.h
 - 时长只取 `motion.duration.*`，缓动只取 `motion.easing.*`；禁止视图内自定义魔数时长。
 - 系统 reduced-motion 开启时全部动效取 `motion.reduced.duration`（0ms，瞬时完成，不省略状态变化本身）。
 
+### 5.1 启动过场（loader，CHG-019 定版）
+
+- **总时长 ~1.45s 进主壳**（提速×2 后的定版值）；笔画与山体**同步起笔**（~190/175ms），单笔 70ms，核心字标 ~0.8s 写完。
+- **字标 = 艺术签名体逐笔绘制**（19 笔：斜切、跳动基线、R 花缀、t 飞尾、装饰花线），**单色 `#e9edf4`**、不花哨。
+- 画面构成（定版构图）：仪表环 + 三层山体 + 标尺 + 提示符与光标 + 签名字标；**清残留点位**（无四角刻度、无内圈点线、无标尺中点）。
+- **白点修复**：全部笔画 `opacity:0` 基态 + 绘制关键帧补 opacity——`stroke-linecap: round` 圆头越界在起笔前整体不可见。
+- loader 双色仍由主题 `loader.primary / secondary` 提供（§2.1）；reduced-motion 下全程瞬时。
+
 ## 6. 焦点可见性
 
 - 一切可交互控件必须有可见焦点指示：`focus.width` 环 + `focus.offset`，颜色 `focus.color`。
@@ -199,11 +213,11 @@ M01 单密度：控件高度 `density.control.height`、列表行 `density.row.h
 
 以下组件族与 `product-ux.md` 的行为语义一一对应；此处只定视觉与尺寸，行为不在本节重复定义。
 
-1. **app chrome**：窄 header（内容与命令布局见 product-ux §3.1），高度 `chrome.header.height`，含窗口控制、工作区名/状态、**agent pill 组（`Commune ▾` / `Communion ▾`：下拉菜单 + 注意力状态点，仅指示不抢焦点）**、系统拖拽区；原生菜单为渐进增强。
-2. **workspace Dock / 面板 / tabs / split**：Dock 图标栏宽 `chrome.rail.width`，选中态用 `state.selected` + `color.accent` 指示；面板行高 `density.row.height`；tab 条高 `chrome.tab.height`，激活/悬停/关闭钮/注意力点为规定状态；split 分隔线热区 `space.3`、视觉宽 `space.1`。
-3. **终端表面 / 搜索 / 右键菜单**：表面色 `terminal.*`；pane 内搜索条用 `color.bg.sunken` + `color.border.default`；右键菜单走共享 menu 组件；退出/错误横幅用 `color.status.*`。
-4. **通信 transcript / composer / 内联事件**（成员卡片与 Communion 共用组件，行为见 product-ux §5–§6）：消息气泡与分隔用 `color.bg.surface`/`space` 系列；tool call 为可折叠行；审批按钮组用 `color.status.*`；composer 多行输入用 `color.bg.sunken`；送达状态行（已投递/已写入/不确定）必须与正文有视觉区分（`color.status.info` / `color.fg.muted` / `color.status.warning`）；**成员手风琴卡片**（折叠=名字/位置/最新消息/快发框四要素）与 **Communion 组列表/事件流双层**（组状态徽标用 `color.status.*`，选中组用 `state.selected`）同属本族。
-5. **共享控件**：button（主=accent、次=border、危险=danger；高 `density.control.height`）、input、menu（`radius.md` + 阴影）、modal（`color.overlay.scrim` + 焦点陷阱）、toast、命令面板（模糊匹配高亮用 `color.accent.subtle`/`color.accent`）。
+1. **app chrome**：header（内容与命令布局见 product-ux §3.1），高度 `chrome.header.height`，从左到右 = 窗口控制（贴左上角）、**账号头像**（24px 圆形人形 glyph + 右下绿色登录状态点；弹窗菜单与共享 menu 同款：登录态行 / 远程 · 接入▸ / 远程 · 被接入▸ / 设置 `Ctrl+,` / 退出登录[danger]）、**工作区 tabs**（当前项高亮 + ▾ 折叠下拉，行内含就地重命名输入态）、**agent pill 组（`Commune ▾` / `Communion ▾`：下拉菜单 + 注意力状态点，仅指示不抢焦点）**、状态区、`⌘⇧P` 提示、系统拖拽区；原生菜单为渐进增强。
+2. **视图 / tabs / split（CHG-019）**：Dock 已废除（product-ux §3.2）；**tab = 悬浮圆角胶囊**（`radius.md`、上下留 margin、**无分隔线、无激活下划线**——激活态 = `state.selected` 底色胶囊；关闭钮 / 注意力点为规定状态）；tab 条高 `chrome.tab.height`（28px）；**pane header 右侧 = 活动终端标题行**（OSC 标题、无则前台进程名 · 缩略 cwd，code 族 10–11px，省略号收尾）+ **agent 运行中徽标**（绿脉冲点 + `agent` 胶囊）；**窄屏 ≤1180px 标题行只留 osc 或 cwd 其一**（有真 OSC 留 osc；无则进程名让位、cwd 顶上）；split 分隔热区 `space.3`、视觉宽 `space.1`。
+3. **终端表面 / 搜索 / 右键菜单**：表面色 `terminal.*`；pane 内搜索条用 `color.bg.sunken` + `color.border.default`；退出/错误横幅用 `color.status.*`；**右键菜单统一规格（CHG-019）**：共享 `.wsmenu` = `radius.lg` 玻璃底 + 6px 内边距，标题行 `.wt`（xs / faint / 字距 .14em），动作行 `.wi`（`radius.md` hover 底）+ 右置提示 `.d`（xs / faint），分组用**内缩 1px `.wsep` 线**（两端不碰壁，或直接用间距），危险项 `.wi.danger` = `color.status.danger`，触发方式写在容器 `title`（hover 可见、不占画面）；**通铺分割线禁用**（§0）。
+4. **通信 transcript / composer / 内联事件**（成员卡片与 Communion 共用组件，行为见 product-ux §5–§6）：消息气泡 = **无描边**、`radius.md` 圆角底色块（我方消息 = accent 低强度底，对侧 = `color.bg.surface`）；时序事件卡 = 平底圆角彩色 `radius.md`（**无左色条**，色彩只在低比例底与标签文字）；tool call 为可折叠行；审批按钮组用 `color.status.*`；composer 多行输入用 `color.bg.sunken`；送达状态行（已投递/已写入/不确定）必须与正文有视觉区分（`color.status.info` / `color.fg.muted` / `color.status.warning`）；**成员卡片**（折叠 = **单行**：头像/名字/能力档位/运行状态——档位与状态是纯文字与点、**无描边徽章**；展开 = 底色加深 + 卡内消息区有界滚动 + composer + 定位）与 **Communion 组列表/事件流双层**（组行 = **组色圆点** + 圆角底色行，选中只用 `state.selected` 底色、**无左侧亮色条**；组状态摘要用 `color.status.*`）同属本族；**组簇** = 组色圆点簇头 + 组色平染（低比例纯色、无渐变无边框）。
+5. **共享控件**：button（主=accent、次=border、危险=danger；高 `density.control.height`）、input、menu（统一规格见第 3 条）、modal（`color.overlay.scrim` + 焦点陷阱）、toast、**分段控件 seg**（三态切换 / 面板双 tab 共用：`radius.md` 容器 + `radius.sm` 内键，激活 = accent 低强度底）、**全局滚动条**（8px 细、`radius.full` thumb `rgba(255,255,255,.16)`、hover `.28`、透明轨道）、命令面板（模糊匹配高亮用 `color.accent.subtle`/`color.accent`）。
 6. **无障碍**：所有族遵守 §6 焦点可见性；对比度约束以 `color.fg.*` 对 `color.bg.*` 的 WCAG AA 为目标写入实现验收。
 
 ## 8. 待核验假设
