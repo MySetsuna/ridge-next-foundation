@@ -2,8 +2,8 @@
 id: L2-WORKSPACE-SPIKE-001
 level: L2
 title: M00.3 workspace spike
-status: LOCKED
-lifecycle: ACTIVE
+status: RETIRED
+lifecycle: ARCHIVED
 parent: L1-PROJECT-001
 code_targets:
   - Cargo.toml
@@ -13,6 +13,8 @@ code_targets:
   - scripts/windows-workspace-spike.ps1
   - docs/development/workspace-spike.md
   - docs/roadmap/00-foundation-and-validation.md
+archived_at: 2026-12-24T11:03:12.662Z
+archived_by_change: CHG-020
 ---
 
 # M00.3 workspace spike

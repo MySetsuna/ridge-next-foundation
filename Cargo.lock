@@ -2754,17 +2754,6 @@ name = "ridge-ui"
 version = "0.1.0"
 
 [[package]]
-name = "ridge-workspace-spike"
-version = "0.1.0"
-dependencies = [
- "serde",
- "serde_json",
- "zgx",
- "zgx-components",
- "zgx-desktop",
-]
-
-[[package]]
 name = "roxmltree"
 version = "0.21.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4583,13 +4572,6 @@ dependencies = [
  "percent-encoding",
  "windows-sys 0.60.2",
  "x11rb",
-]
-
-[[package]]
-name = "zgx-components"
-version = "0.4.1"
-dependencies = [
- "zgx",
 ]
 
 [[package]]

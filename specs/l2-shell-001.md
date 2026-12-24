@@ -15,22 +15,23 @@ code_targets:
   - crates/ridge-core/src/lib.rs
   - crates/ridge-core/src/layout.rs
   - docs/roadmap/01-product-shell.md
+  - docs/archive/workspace-spike.md
 ---
 
 # M01 shell foundation
 
 ## Goal
 
-Land the UI-free foundation of the M01 product shell: the design-token single source in Rust plus the versioned layout-persistence core, so later zgx presentation code consumes stable business/data APIs. Business logic and the UI presentation layer stay separated because the UI version will keep iterating.
+Land the UI-free foundation of the M01 product shell: the design-token single source in Rust plus the versioned layout-persistence core, so later zgx presentation code consumes stable business/data APIs. Business logic and the UI presentation layer stay separated because the UI version will keep iterating. This change also executes the M00-review D3 resolution - the first task of M01 - by removing the workspace spike app whose mechanisms are already absorbed into `docs/design/product-ux.md` section 3.7.
 
 ## Requirements
 
-- New crate `ridge-ui` with **zero dependencies** (never zgx): a `tokens` module that mirrors `docs/design/design-system.md` section 1 as constants — color, state, terminal (incl. all 16 ANSI entries), space, radius, font, density, motion, focus, chrome, and the `material.*` glass values marked as exploration — plus unit tests asserting scale/ordering invariants (space strictly increasing, motion reduced = 0, ANSI = 16 entries, chrome initial values).
-- `ridge-core::layout`: a versioned `LayoutState` holding **structure only** (dock item order/selection/visibility/width, split flag, pane ratio, per-pane view-stack tabs with kind `terminal|file|chat|communion` and selection) with the load semantics of `docs/design/product-ux.md` section 3.6: missing file -> default state without a report; corrupt JSON -> default state with the raw bytes surfaced for the required visible report (original file kept); unsupported version -> default state with the raw bytes surfaced for backup; save writes pretty JSON carrying the current version. Unit tests cover every path and prove restore never carries process state.
+- New crate `ridge-ui` with **zero dependencies** (never zgx): a `tokens` module that mirrors `docs/design/design-system.md` section 1 as constants - color, state, terminal (incl. all 16 ANSI entries), space, radius, font, density, motion, focus, chrome, and the `material.*` glass values marked as exploration - plus unit tests asserting scale/ordering invariants (space strictly increasing, motion reduced = 0, ANSI = 16 entries, chrome initial values).
+- `ridge-core::layout`: a versioned `LayoutState` holding **structure only** (dock item order/selection/visibility/width, split flag, pane ratio, per-pane view-stack tabs with kind `terminal|file|chat|communion` and selection) with the load semantics of `docs/design/product-ux.md` section 3.6: missing file -> default state without a report; corrupt JSON -> default state with the raw bytes surfaced for the required visible report (original file kept); unsupported version -> default state with the raw bytes surfaced for backup; save writes pretty JSON carrying the current version. Unit tests cover every path and prove restore never carries process state. The CHG-018 view-state extensions (singleton panel placement, Communion selected group, history mode, roster prefs) round-trip with `#[serde(default)]` compatibility.
 - `ridge-core` keeps its no-GUI-dependency rule; `ridge-ui` stays dependency-free (both enforced in Cargo.toml and checked by the build).
-- Roadmap M01 records this increment and names the next task: the workspace-spike teardown decision (review D3 resolution).
+- **D3 teardown executed (CHG-020)**: `apps/ridge-workspace-spike` (app + member entries in the workspace manifests), its Windows smoke script and direct references are removed; the spike evidence document is archived at `docs/archive/workspace-spike.md` (never deleted); the `L2-WORKSPACE-SPIKE-001` spec node is retired; roadmap M01 records the teardown as done and names the next task - zgx capability verification (design-system section 8 assumptions), then the shell chrome.
 
 ## Acceptance
 
-- `cargo test --workspace`, `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo check --workspace --all-targets` pass.
-- `stc verify CHG-014 --run-tests` passes.
+- `cargo test --workspace`, `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo check --workspace --all-targets` pass **without** the removed spike member.
+- `stc verify CHG-020 --run-tests` passes.
