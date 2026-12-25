@@ -21,6 +21,7 @@ use zgx::{
     reactive::Signal,
     terminal::{Terminal, TerminalOptions, terminal},
 };
+use zgx_desktop::WindowBounds;
 
 pub type SelectTab = Rc<dyn Fn(String)>;
 pub type CloseTabFn = Rc<dyn Fn(String)>;
@@ -94,6 +95,60 @@ pub fn tok_rgb(hex: &str) -> u32 {
     u32::from_str_radix(hex.trim_start_matches('#'), 16).unwrap_or(0)
 }
 
+/// Ellipsize a cwd to its tail — the header shows a collapsed path.
+fn collapse_pwd(pwd: &str) -> String {
+    if pwd.is_empty() {
+        return String::new();
+    }
+    let chars: Vec<char> = pwd.chars().collect();
+    if chars.len() <= 30 {
+        return pwd.to_string();
+    }
+    let tail: String = chars[chars.len() - 24..].iter().collect();
+    format!("…{tail}")
+}
+
+/// The pane-header title row (`design-system.md` §7-2, CHG-019): bound to the
+/// active pane's `TerminalState` — wide windows show `title · cwd` (the title
+/// is the real OSC title, falling back to the foreground process name); at
+/// narrow widths (≤ 1180px) a real OSC title wins, otherwise the process name
+/// yields and the cwd stays. An empty state renders nothing — never a fake
+/// label. The agent-running badge is honestly deferred to the E-series
+/// registry (state honesty, invariant 7).
+pub fn pane_title_row(
+    selected: Signal<String>,
+    terminals: Terminals,
+    window_bounds: Signal<WindowBounds>,
+) -> View {
+    text_signal(move || {
+        let id = selected.get();
+        if id.is_empty() {
+            return String::new();
+        }
+        let Some(term) = terminals.borrow().get(&id).cloned() else {
+            return String::new();
+        };
+        let state = term.state();
+        let snapshot = state.get();
+        let has_osc = !snapshot.title.is_empty();
+        let title = if has_osc { snapshot.title.clone() } else { snapshot.process.clone() };
+        let pwd = collapse_pwd(&snapshot.pwd);
+        let narrow = window_bounds.get().size.0 <= 1180;
+        if narrow {
+            if has_osc { title } else { pwd }
+        } else {
+            match (title.is_empty(), pwd.is_empty()) {
+                (true, true) => String::new(),
+                (true, false) => pwd,
+                (false, true) => title,
+                (false, false) => format!("{title} · {pwd}"),
+            }
+        }
+    })
+    .text_size(10.)
+    .text_color(rgb(tok_rgb(tok::color::FG_MUTED)))
+}
+
 /// The floating tab strip: pill tabs with margins over the 28px pane header
 /// (CHG-019: no strip dividers, no active underline — selection is a
 /// background pill; tabs drag along the strip to reorder).
@@ -102,107 +157,120 @@ pub fn tab_strip(
     selected: Signal<String>,
     on_select: SelectTab,
     on_close: CloseTabFn,
+    trailing: Option<View>,
 ) -> View {
     let key_tabs = tabs.clone();
     let item_tabs = tabs.clone();
-    row().w_full().h(tok::chrome::TAB_HEIGHT as f32).px(6.).gap(4.).items_center().child(keyed(
-        move || key_tabs.get().iter().map(|t| t.id.clone()).collect::<Vec<_>>(),
-        move |id: String, _cx: &mut Context| {
-            let lookup_tabs = item_tabs.clone();
-            let select_tabs = item_tabs.clone();
-            let drop_tabs = item_tabs.clone();
-            let style_selected = selected.clone();
-            let click_selected = selected.clone();
-            let close_selected = selected.clone();
-            let close_fn = on_close.clone();
-            let select_fn = on_select.clone();
-            let label = lookup_tabs
-                .with_untracked(|list| list.iter().find(|tab| tab.id == id).map(label_for))
-                .unwrap_or_else(|| id.clone());
-            let drag_id = id.clone();
-            let drop_id = id.clone();
-            let close_id = id.clone();
-            let select_id = id.clone();
-            div()
-                .id(format!("tab-{id}"))
-                .h(22.)
-                .px(10.)
-                .gap(7.)
-                .items_center()
-                .rounded(tok::radius::MD as f32)
-                .reactive_style(selected_bg(style_selected, id.clone()))
-                .child(text(label).text_size(tok::font::UI_SIZE_XS as f32))
-                .child(
-                    div()
-                        .id(format!("close-{close_id}"))
-                        .w(14.)
-                        .h(14.)
-                        .rounded(tok::radius::SM as f32)
-                        .items_center()
-                        .child(
-                            text("✕").text_size(9.).text_color(rgb(tok_rgb(tok::color::FG_FAINT))),
-                        )
-                        .on_click({
-                            let on_close = close_fn.clone();
-                            let tabs_for_check = select_tabs.clone();
-                            let selected = close_selected.clone();
-                            let id = close_id.clone();
-                            move || {
-                                on_close(id.clone());
-                                // If the closed tab was selected, fall back
-                                // to a neighbour (target runs before bubble).
-                                let still = tabs_for_check
-                                    .with_untracked(|list| list.iter().any(|tab| tab.id == id));
-                                if !still && selected.with_untracked(|s| *s == id) {
-                                    let neighbour = tabs_for_check.with_untracked(|list| {
-                                        list.first().map(|tab| tab.id.clone())
-                                    });
-                                    if let Some(next) = neighbour {
-                                        selected.set(next);
+    let strip = row()
+        .w_full()
+        .h(tok::chrome::TAB_HEIGHT as f32)
+        .px(6.)
+        .gap(4.)
+        .items_center()
+        .child(keyed(
+            move || key_tabs.get().iter().map(|t| t.id.clone()).collect::<Vec<_>>(),
+            move |id: String, _cx: &mut Context| {
+                let lookup_tabs = item_tabs.clone();
+                let select_tabs = item_tabs.clone();
+                let drop_tabs = item_tabs.clone();
+                let style_selected = selected.clone();
+                let click_selected = selected.clone();
+                let close_selected = selected.clone();
+                let close_fn = on_close.clone();
+                let select_fn = on_select.clone();
+                let label = lookup_tabs
+                    .with_untracked(|list| list.iter().find(|tab| tab.id == id).map(label_for))
+                    .unwrap_or_else(|| id.clone());
+                let drag_id = id.clone();
+                let drop_id = id.clone();
+                let close_id = id.clone();
+                let select_id = id.clone();
+                div()
+                    .id(format!("tab-{id}"))
+                    .h(22.)
+                    .px(10.)
+                    .gap(7.)
+                    .items_center()
+                    .rounded(tok::radius::MD as f32)
+                    .reactive_style(selected_bg(style_selected, id.clone()))
+                    .child(text(label).text_size(tok::font::UI_SIZE_XS as f32))
+                    .child(
+                        div()
+                            .id(format!("close-{close_id}"))
+                            .w(14.)
+                            .h(14.)
+                            .rounded(tok::radius::SM as f32)
+                            .items_center()
+                            .child(
+                                text("✕")
+                                    .text_size(9.)
+                                    .text_color(rgb(tok_rgb(tok::color::FG_FAINT))),
+                            )
+                            .on_click({
+                                let on_close = close_fn.clone();
+                                let tabs_for_check = select_tabs.clone();
+                                let selected = close_selected.clone();
+                                let id = close_id.clone();
+                                move || {
+                                    on_close(id.clone());
+                                    // If the closed tab was selected, fall back
+                                    // to a neighbour (target runs before bubble).
+                                    let still = tabs_for_check
+                                        .with_untracked(|list| list.iter().any(|tab| tab.id == id));
+                                    if !still && selected.with_untracked(|s| *s == id) {
+                                        let neighbour = tabs_for_check.with_untracked(|list| {
+                                            list.first().map(|tab| tab.id.clone())
+                                        });
+                                        if let Some(next) = neighbour {
+                                            selected.set(next);
+                                        }
                                     }
                                 }
+                            }),
+                    )
+                    .on_click({
+                        let on_select = select_fn.clone();
+                        let tabs = select_tabs.clone();
+                        let selected = click_selected.clone();
+                        let id = select_id.clone();
+                        move || {
+                            // A bubbled click after close must not reselect a
+                            // tab that no longer exists.
+                            if tabs.with_untracked(|list| list.iter().any(|tab| tab.id == id)) {
+                                selected.set(id.clone());
+                                on_select(id.clone());
                             }
-                        }),
-                )
-                .on_click({
-                    let on_select = select_fn.clone();
-                    let tabs = select_tabs.clone();
-                    let selected = click_selected.clone();
-                    let id = select_id.clone();
-                    move || {
-                        // A bubbled click after close must not reselect a
-                        // tab that no longer exists.
-                        if tabs.with_untracked(|list| list.iter().any(|tab| tab.id == id)) {
-                            selected.set(id.clone());
-                            on_select(id.clone());
                         }
-                    }
-                })
-                .on_drag(move || drag_id.clone())
-                .drag_preview(|dragged: &String| {
-                    div()
-                        .px(8.)
-                        .py(4.)
-                        .rounded(tok::radius::MD as f32)
-                        .bg(rgba(tok_rgb_alpha(tok::state::SELECTED)))
-                        .child(text(dragged.clone()).text_size(tok::font::UI_SIZE_XS as f32))
-                })
-                .on_drop(move |dragged: &String, _| {
-                    if dragged == &drop_id {
-                        return;
-                    }
-                    drop_tabs.update(|list| {
-                        let Some(from) = list.iter().position(|tab| tab.id == *dragged) else {
+                    })
+                    .on_drag(move || drag_id.clone())
+                    .drag_preview(|dragged: &String| {
+                        div()
+                            .px(8.)
+                            .py(4.)
+                            .rounded(tok::radius::MD as f32)
+                            .bg(rgba(tok_rgb_alpha(tok::state::SELECTED)))
+                            .child(text(dragged.clone()).text_size(tok::font::UI_SIZE_XS as f32))
+                    })
+                    .on_drop(move |dragged: &String, _| {
+                        if dragged == &drop_id {
                             return;
-                        };
-                        let moved = list.remove(from);
-                        let to =
-                            list.iter().position(|tab| tab.id == drop_id).unwrap_or(list.len());
-                        list.insert(to, moved);
-                    });
-                })
-        },
-    ))
+                        }
+                        drop_tabs.update(|list| {
+                            let Some(from) = list.iter().position(|tab| tab.id == *dragged) else {
+                                return;
+                            };
+                            let moved = list.remove(from);
+                            let to =
+                                list.iter().position(|tab| tab.id == drop_id).unwrap_or(list.len());
+                            list.insert(to, moved);
+                        });
+                    })
+            },
+        ));
+    match trailing {
+        Some(view) => strip.child(div().grow()).child(view),
+        None => strip,
+    }
 }
 
 fn placeholder(title: &str, note: &str) -> View {
@@ -242,6 +310,8 @@ pub struct ViewSlots {
     pub font_family: Signal<String>,
     pub default_shell: Signal<String>,
     pub default_cwd: Signal<String>,
+    /// Reactive window bounds — drives the narrow-width title rule (§7-2).
+    pub window_bounds: Signal<WindowBounds>,
 }
 
 /// The active tab's content: a real PTY for terminal tabs, the IA v3 tool

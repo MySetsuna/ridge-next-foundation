@@ -19,7 +19,7 @@ use std::{
     time::Duration,
 };
 
-use panes::{CloseTabFn, Terminals, UiTab, ViewSlots, leaf_content, tab_strip};
+use panes::{CloseTabFn, Terminals, UiTab, ViewSlots, leaf_content, pane_title_row, tab_strip};
 use remote::{RemoteState, remote_panel};
 use ridge_core::{
     layout::{self, AgentPanelState, LayoutState, PanelPlacement, TabKind, TabRef},
@@ -116,6 +116,7 @@ fn build(cx: &mut zgx_desktop::WindowContext) {
     let window_width = cx.window_info.bounds.with_untracked(|bounds| bounds.size.0.max(640)) as f32;
 
     let runtime = cx.ui.runtime.clone();
+    let window_bounds = cx.window_info.bounds.clone();
     let ui = &mut cx.ui;
     let first_pane = loaded.panes.first().cloned().unwrap_or_else(empty_pane);
     let second_pane = loaded.panes.get(1).cloned();
@@ -436,6 +437,7 @@ fn build(cx: &mut zgx_desktop::WindowContext) {
         font_family: font_family.clone(),
         default_shell: default_shell.clone(),
         default_cwd: default_cwd.clone(),
+        window_bounds,
     };
 
     let new_terminal = {
@@ -694,6 +696,11 @@ fn build(cx: &mut zgx_desktop::WindowContext) {
                             selected.clone(),
                             Rc::new(|_| {}),
                             on_close.clone(),
+                            Some(pane_title_row(
+                                selected.clone(),
+                                terminals.clone(),
+                                slots.window_bounds.clone(),
+                            )),
                         ))
                         .child(
                             leaf_content(tabs, selected, terminals.clone(), slots.clone())
