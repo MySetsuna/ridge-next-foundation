@@ -39,6 +39,18 @@
 | 045 | 跨 pane 拖拽停靠 | 现有 tab 已有 `on_drag`/`on_drop` 重排，补齐跨 pane 停靠 + 预览辉光（design-system §3.7 例外） |
 | 046 | 清理 `stc audit` 存量警告 | 21 MISSING_TEST + 19 UNCOVERED_FILE，补 test_targets / 文件归属 |
 
+### 3.0 用户反馈队列（CHG-056..060，DRAFT 已提交待审）
+
+| CHG | 内容 | 关键点 |
+|---|---|---|
+| 056 | tabstrip 换行修复 | 多 tab 仍出现第二行：`keyed(...)` 区域与 trailing 标题宽度约束，补 `nowrap`/横向裁剪 |
+| 057 | 成员/历史单例视图 | 打开独立成员/历史 pane 后 Commune 面板对应页让位，关闭后恢复；禁止双实例 |
+| 058 | pane resize | 分隔条拖拽/键盘 resize + 终端 PTY resize（行列同步重排） |
+| 059 | OS 基础 header/窗口行为 | 无边框自绘缺少系统菜单/Snap Layouts/任务栏行为；选择补齐系统行为或恢复原生标题栏并记录决定 |
+| 060 | 终端 shell 完整性与脚本执行 | PowerShell/cmd 完整交互、`.ps1`/`.cmd` 脚本执行、Ctrl+C、回显/宽字符、与 resize 联动 |
+
+> 这些 CHG 为 DRAFT；下一个 agent 应先 `./stc.cmd next` 确认顺序（仍先做 038–046 队列，或按用户指令优先处理 056..060）。
+
 ### 3.1 UI 对齐原型的待办（可并入 039/041 或单独开 CHG）
 
 对照原型 `D:\Coding\ridge-next-prototype\index.html` 与 `screenshots/02.png`，剩余未对齐项：
