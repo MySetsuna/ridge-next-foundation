@@ -94,6 +94,10 @@ pub enum TabKind {
     File,
     Chat,
     Communion,
+    /// The Commune roster view opened as its own pane (dual-form, §7.4).
+    Member,
+    /// The Commune history view opened as its own pane (dual-form, §7.4).
+    History,
 }
 
 /// Where a singleton agent panel docks in the split tree (§3.7).
@@ -427,12 +431,14 @@ mod tests {
     }
 
     #[test]
-    fn all_four_view_kinds_roundtrip_lowercase() {
+    fn all_six_view_kinds_roundtrip_lowercase() {
         for (kind, wire) in [
             (TabKind::Terminal, "terminal"),
             (TabKind::File, "file"),
             (TabKind::Chat, "chat"),
             (TabKind::Communion, "communion"),
+            (TabKind::Member, "member"),
+            (TabKind::History, "history"),
         ] {
             let tab = TabRef { id: "x".into(), kind };
             let json = serde_json::to_string(&tab).unwrap();
@@ -440,6 +446,10 @@ mod tests {
             let back: TabRef = serde_json::from_str(&json).unwrap();
             assert_eq!(back.kind, kind);
         }
+        // Old files with the original four kinds keep loading untouched.
+        let legacy = r#"{"id":"t","kind":"terminal"}"#;
+        let back: TabRef = serde_json::from_str(legacy).unwrap();
+        assert_eq!(back.kind, TabKind::Terminal);
     }
 
     #[test]

@@ -7,6 +7,7 @@
 //! `ridge-core::layout` (load on start per §3.6, save on close).
 
 mod chrome;
+mod panels;
 mod panes;
 mod remote;
 mod views;
@@ -134,6 +135,12 @@ fn build(cx: &mut zgx_desktop::WindowContext) {
 
     let commune_visible = ui.signal(loaded.commune_panel.visible);
     let commune_placed = ui.signal(loaded.commune_panel.placement.is_some());
+    let communion_visible = ui.signal(loaded.communion_panel.visible);
+    let communion_placed = ui.signal(loaded.communion_panel.placement.is_some());
+    let member_tab = ui.signal(true);
+    let history_mode = ui.signal(loaded.history_mode);
+    // The left-column stack divider when both panels are visible.
+    let commune_height = ui.signal(420f32);
     let palette_open = ui.signal(false);
     let avatar_open = ui.signal(false);
     let ws_open = ui.signal(false);
@@ -184,9 +191,7 @@ fn build(cx: &mut zgx_desktop::WindowContext) {
 
     // Structure fields the shell does not edit yet — carried through save.
     let dock = loaded.dock.clone();
-    let communion_panel = loaded.communion_panel.clone();
     let communion_selected_group = loaded.communion_selected_group.clone();
-    let history_mode = loaded.history_mode;
     let roster_prefs = loaded.roster_prefs.clone();
 
     let gather: Gather = {
@@ -198,8 +203,10 @@ fn build(cx: &mut zgx_desktop::WindowContext) {
         let divider = divider.clone();
         let commune_visible = commune_visible.clone();
         let commune_placed = commune_placed.clone();
+        let communion_visible = communion_visible.clone();
+        let communion_placed = communion_placed.clone();
+        let history_mode = history_mode.clone();
         let dock = dock.clone();
-        let communion_panel = communion_panel.clone();
         let communion_selected_group = communion_selected_group.clone();
         let roster_prefs = roster_prefs.clone();
         Rc::new(move || LayoutState {
@@ -233,9 +240,16 @@ fn build(cx: &mut zgx_desktop::WindowContext) {
                 },
                 visible: commune_visible.with_untracked(|v| *v),
             },
-            communion_panel: communion_panel.clone(),
+            communion_panel: AgentPanelState {
+                placement: if communion_placed.with_untracked(|p| *p) {
+                    Some(PanelPlacement::LeftColumn)
+                } else {
+                    None
+                },
+                visible: communion_visible.with_untracked(|v| *v),
+            },
             communion_selected_group: communion_selected_group.clone(),
-            history_mode,
+            history_mode: history_mode.with_untracked(|m| *m),
             roster_prefs: roster_prefs.clone(),
         })
     };
@@ -249,6 +263,9 @@ fn build(cx: &mut zgx_desktop::WindowContext) {
         let divider = divider.clone();
         let commune_visible = commune_visible.clone();
         let commune_placed = commune_placed.clone();
+        let communion_visible = communion_visible.clone();
+        let communion_placed = communion_placed.clone();
+        let history_mode = history_mode.clone();
         Rc::new(move |state: &LayoutState| {
             pane1_tabs.set(state.panes.first().map(tabs_of).unwrap_or_default());
             pane1_selected
@@ -260,6 +277,9 @@ fn build(cx: &mut zgx_desktop::WindowContext) {
             divider.set(((state.pane_ratio as f32) * window_width).clamp(240., 900.));
             commune_visible.set(state.commune_panel.visible);
             commune_placed.set(state.commune_panel.placement.is_some());
+            communion_visible.set(state.communion_panel.visible);
+            communion_placed.set(state.communion_panel.placement.is_some());
+            history_mode.set(state.history_mode);
         })
     };
 
@@ -386,6 +406,37 @@ fn build(cx: &mut zgx_desktop::WindowContext) {
         })
     };
 
+    // Dual-form (§7.4): open a panel view as an independent pane — the same
+    // view source the panel tabs use, so the presentations cannot drift.
+    let open_member_pane = {
+        let tabs = pane1_tabs.clone();
+        let selected = pane1_selected.clone();
+        Rc::new(move || {
+            let exists =
+                tabs.with_untracked(|list| list.iter().any(|tab| tab.kind == TabKind::Member));
+            if !exists {
+                tabs.update(|list| {
+                    list.push(UiTab { id: "commune-member".into(), kind: TabKind::Member })
+                });
+            }
+            selected.set("commune-member".to_string());
+        })
+    };
+    let open_history_pane = {
+        let tabs = pane1_tabs.clone();
+        let selected = pane1_selected.clone();
+        Rc::new(move || {
+            let exists =
+                tabs.with_untracked(|list| list.iter().any(|tab| tab.kind == TabKind::History));
+            if !exists {
+                tabs.update(|list| {
+                    list.push(UiTab { id: "commune-history".into(), kind: TabKind::History })
+                });
+            }
+            selected.set("commune-history".to_string());
+        })
+    };
+
     // Open a real file into the view stack: read once (capped, honest on
     // failure), keep the text in a session signal, then select the tab.
     let open_file = {
@@ -438,6 +489,7 @@ fn build(cx: &mut zgx_desktop::WindowContext) {
         default_shell: default_shell.clone(),
         default_cwd: default_cwd.clone(),
         window_bounds,
+        history_mode: history_mode.clone(),
     };
 
     let new_terminal = {
@@ -527,9 +579,17 @@ fn build(cx: &mut zgx_desktop::WindowContext) {
             visible.set(!showing);
         })
     };
-    // Communion lands with the panel increment (M03); its pill carries the
-    // settled entry semantics already.
-    let toggle_communion = Rc::new(|| {});
+    let toggle_communion = {
+        let visible = communion_visible.clone();
+        let placed = communion_placed.clone();
+        Rc::new(move || {
+            let showing = visible.with_untracked(|v| *v);
+            if !showing {
+                placed.set(true);
+            }
+            visible.set(!showing);
+        })
+    };
 
     // ---- palette --------------------------------------------------------
     let commands = vec![
@@ -543,11 +603,15 @@ fn build(cx: &mut zgx_desktop::WindowContext) {
         PaletteCommand::new("dup-workspace", "复制当前为新工作区"),
         PaletteCommand::new("toggle-commune", "切换 Commune 面板"),
         PaletteCommand::new("toggle-communion", "切换 Communion 面板"),
+        PaletteCommand::new("open-member-pane", "成员独立 pane"),
+        PaletteCommand::new("open-history-pane", "历史独立 pane"),
     ];
     let run = {
         let open_settings = open_settings.clone();
         let open_files = open_files.clone();
         let open_search = open_search.clone();
+        let open_member_pane = open_member_pane.clone();
+        let open_history_pane = open_history_pane.clone();
         let new_terminal = new_terminal.clone();
         let run_split = run_split.clone();
         let new_workspace = new_workspace.clone();
@@ -561,6 +625,8 @@ fn build(cx: &mut zgx_desktop::WindowContext) {
             "new-terminal" => new_terminal(),
             "focus-files" => open_files(),
             "focus-search" => open_search(),
+            "open-member-pane" => open_member_pane(),
+            "open-history-pane" => open_history_pane(),
             "new-workspace" => new_workspace(),
             "dup-workspace" => duplicate_workspace(),
             "toggle-commune" => toggle_commune(),
@@ -667,10 +733,12 @@ fn build(cx: &mut zgx_desktop::WindowContext) {
     let body = switch(
         {
             let commune_visible = commune_visible.clone();
-            move || commune_visible.get()
+            let communion_visible = communion_visible.clone();
+            move || (commune_visible.get(), communion_visible.get())
         },
         {
             let panel_width = panel_width.clone();
+            let commune_height = commune_height.clone();
             let pane1_tabs = pane1_tabs.clone();
             let pane1_selected = pane1_selected.clone();
             let pane2_tabs = pane2_tabs.clone();
@@ -681,7 +749,9 @@ fn build(cx: &mut zgx_desktop::WindowContext) {
             let terminals = terminals.clone();
             let on_close = on_close.clone();
             let slots = slots.clone();
-            move |visible: bool, _cx: &mut Context| {
+            let member_tab = member_tab.clone();
+            let history_mode = history_mode.clone();
+            move |(show_commune, show_communion): (bool, bool), _cx: &mut Context| {
                 // Built inside the closure: views are consumed per render.
                 let leaf = |tabs: Signal<Vec<UiTab>>,
                             selected: Signal<String>,
@@ -758,42 +828,43 @@ fn build(cx: &mut zgx_desktop::WindowContext) {
                         }
                     },
                 );
-                if !visible {
-                    return editor;
+                // The left column: the visible singleton panels, stacked when
+                // both are shown (§3.7 default = left column; the v1
+                // composition is recorded in the roadmap).
+                let left = match (show_commune, show_communion) {
+                    (false, false) => None,
+                    (true, false) => {
+                        Some(panels::commune_panel_view(member_tab.clone(), history_mode.clone()))
+                    }
+                    (false, true) => Some(panels::communion_panel_view()),
+                    (true, true) => Some(split(
+                        commune_height.clone(),
+                        SplitOptions {
+                            vertical: true,
+                            min: 160.,
+                            max: 640.,
+                            label: Some("面板高度".to_string()),
+                            ..Default::default()
+                        },
+                        panels::commune_panel_view(member_tab.clone(), history_mode.clone()),
+                        panels::communion_panel_view(),
+                    )),
+                };
+                match left {
+                    None => editor,
+                    Some(panel) => split(
+                        panel_width.clone(),
+                        SplitOptions {
+                            vertical: false,
+                            min: 200.,
+                            max: 420.,
+                            label: Some("面板宽度".to_string()),
+                            ..Default::default()
+                        },
+                        panel,
+                        editor,
+                    ),
                 }
-                let panel = column()
-                    .w_full()
-                    .h_full()
-                    .p(14.)
-                    .gap(10.)
-                    .child(
-                        text("COMMUNE · 公社")
-                            .text_size(tok::font::UI_SIZE_XS as f32)
-                            .letter_spacing(1.6)
-                            .text_color(rgb(crate::panes::tok_rgb(tok::color::FG_MUTED))),
-                    )
-                    .child(
-                        text("成员 | 历史 双 tab · 单例面板（§3.9）")
-                            .text_size(tok::font::UI_SIZE_SM as f32)
-                            .text_color(rgb(crate::panes::tok_rgb(tok::color::FG_DEFAULT))),
-                    )
-                    .child(
-                        text("面板内容随 Commune 增量落地；位置与显示随结构持久化")
-                            .text_size(tok::font::UI_SIZE_XS as f32)
-                            .text_color(rgb(crate::panes::tok_rgb(tok::color::FG_FAINT))),
-                    );
-                split(
-                    panel_width.clone(),
-                    SplitOptions {
-                        vertical: false,
-                        min: 200.,
-                        max: 420.,
-                        label: Some("Commune 宽度".to_string()),
-                        ..Default::default()
-                    },
-                    panel,
-                    editor,
-                )
             }
         },
     );

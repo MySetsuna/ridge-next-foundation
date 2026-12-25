@@ -14,7 +14,7 @@ use std::{
     rc::Rc,
 };
 
-use ridge_core::layout::TabKind;
+use ridge_core::layout::{HistoryMode, TabKind};
 use ridge_ui::tokens as tok;
 use zgx::{
     compose::{Context, prelude::*},
@@ -49,6 +49,8 @@ impl UiTab {
 /// derived from id + kind the same way on save and restore.
 pub fn label_for(tab: &UiTab) -> String {
     match (tab.kind, tab.id.as_str()) {
+        (TabKind::Member, _) => "成员".to_string(),
+        (TabKind::History, _) => "历史".to_string(),
         (TabKind::Terminal, id) => match id.strip_prefix("terminal-") {
             Some("1") => "pwsh".to_string(),
             Some(n) => format!("pwsh {n}"),
@@ -312,6 +314,9 @@ pub struct ViewSlots {
     pub default_cwd: Signal<String>,
     /// Reactive window bounds — drives the narrow-width title rule (§7-2).
     pub window_bounds: Signal<WindowBounds>,
+    /// The history three-mode choice (§7.4), shared by the panel page and
+    /// the independent history pane so the two presentations stay one source.
+    pub history_mode: Signal<HistoryMode>,
 }
 
 /// The active tab's content: a real PTY for terminal tabs, the IA v3 tool
@@ -392,8 +397,11 @@ pub fn leaf_content(
                     Some(content) => file_content(&id, content),
                     None => placeholder("文件不可用", "已从磁盘消失或从未读取（§4.4 诚实缺失）"),
                 },
+                // Dual-form independent panes share the panel's view sources.
+                TabKind::Member => crate::panels::commune_member_page(),
+                TabKind::History => crate::panels::commune_history_page(slots.history_mode.clone()),
                 TabKind::Chat => placeholder("成员聊天", "M03 · 嵌入 Commune 成员卡片（§5）"),
-                TabKind::Communion => placeholder("Communion", "M03 · 组事件流（§6）"),
+                TabKind::Communion => crate::panels::communion_panel_view(),
             }
         },
     )
