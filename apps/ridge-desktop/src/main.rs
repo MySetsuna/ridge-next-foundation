@@ -10,6 +10,7 @@ mod chrome;
 mod panels;
 mod panes;
 mod remote;
+mod splash;
 mod views;
 
 use std::{
@@ -115,6 +116,12 @@ type SyncBook = Rc<dyn Fn()>;
 fn build(cx: &mut zgx_desktop::WindowContext) {
     let (loaded, recovery) = load_structure();
     let window_width = cx.window_info.bounds.with_untracked(|bounds| bounds.size.0.max(640)) as f32;
+    // The splash is skipped entirely under the system reduced-motion
+    // preference (design-system §5: instant, never omitted content).
+    let reduced_motion = {
+        let themes = zgx::theme::Themes::of(&cx.ui.runtime);
+        themes.system_preferences().reduced_motion
+    };
 
     let runtime = cx.ui.runtime.clone();
     let window_bounds = cx.window_info.bounds.clone();
@@ -181,6 +188,27 @@ fn build(cx: &mut zgx_desktop::WindowContext) {
         gate_lan: ui.signal(false),
         gate_public: ui.signal(false),
     };
+
+    // §5.1 startup splash: elapsed-ms signal ticked by a task below; the
+    // done flag starts true when reduced motion skips the sequence.
+    let splash_elapsed = ui.signal(0f32);
+    let splash_done = ui.signal(reduced_motion);
+    if !reduced_motion {
+        let elapsed = splash_elapsed.clone();
+        let done = splash_done.clone();
+        cx.tasks.spawn(async move {
+            let start = std::time::Instant::now();
+            loop {
+                zgx::timer::sleep(Duration::from_millis(16)).await;
+                let ms = start.elapsed().as_secs_f32() * 1000.;
+                if ms >= splash::SPLASH_MS {
+                    break;
+                }
+                elapsed.set(ms);
+            }
+            done.set(true);
+        });
+    }
 
     let book = Rc::new(RefCell::new(WorkspaceBook::new("ridge-next-foundation")));
     let ws_entries = ui.signal(book.borrow().entries().to_vec());
@@ -876,6 +904,18 @@ fn build(cx: &mut zgx_desktop::WindowContext) {
         .child(header)
         .child(body.grow().w_full().flex_basis(0.))
         .child(command_palette(palette_open.clone(), move || commands.clone(), run))
+        .child(switch(
+            {
+                let splash_done = splash_done.clone();
+                move || splash_done.get()
+            },
+            {
+                let splash_elapsed = splash_elapsed.clone();
+                move |done: bool, _cx: &mut Context| {
+                    if done { div() } else { splash::view(splash_elapsed.clone()) }
+                }
+            },
+        ))
         .child(remote_panel(remote_state.clone()))
         .on_event({
             let palette_open = palette_open.clone();
