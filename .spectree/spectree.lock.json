@@ -1,24 +1,9 @@
 {
   "version": 1,
-  "changeId": "CHG-027",
-  "specHash": "04f8bac3ec611ab8d1c27cd8bd7ee78fc3a63151259104f4fb8a5f59c66973f5",
-  "units": [
-    {
-      "id": "L2-SHELL-009",
-      "level": "L2",
-      "nodeHash": "2e6702b03e8d19ae79ac631749ba35cdf4283eb69c0892a5b19adc2e2ea06e44",
-      "codeTargets": [
-        "apps/ridge-desktop/src/main.rs",
-        "docs/roadmap/01-product-shell.md"
-      ],
-      "testTargets": [],
-      "status": "DRAFT"
-    }
-  ],
-  "allowedPaths": [
-    "apps/ridge-desktop/src/main.rs",
-    "docs/roadmap/01-product-shell.md"
-  ],
+  "changeId": "CHG-028",
+  "specHash": "c2dd3b6e4e5052252fcd32c8adfbecd2108d8ab4bbfcc2ab44511215dc8339b1",
+  "units": [],
+  "allowedPaths": [],
   "testCommand": [
     "cargo",
     "test",
@@ -73,7 +58,8 @@
     "changes/CHG-024.md": "6f77d4d11dc33d3672d15b42a4f900602a91f697d342016f7d2b9b7ecfdf59fa",
     "changes/CHG-025.md": "e23ac2430a47fe26947efff29f9f48aa0431100e8db59bda95295bbe10b22489",
     "changes/CHG-026.md": "6b820665afce0c493a596b3baad7373785b487a2f47d5c7b9e11499cda32b95e",
-    "changes/CHG-027.md": "63d5e890d64332a85ac54ce325f184717493cfd6ae86f505adcdeb3017266298",
+    "changes/CHG-027.md": "75acd7358b8e91ca2902a9af3a48576de1c7b8d7c814fc8a6c190571169b53ec",
+    "changes/CHG-028.md": "f87a5481aa7377e36fbc5704dcf13f0dfee18de32d87194b932421dd2ae66084",
     "crates/ridge-core/Cargo.toml": "d59864971469015b41baa35df7fa1e5dfe3cdc33cc8ae84a63c4d2c04ea3c5e6",
     "crates/ridge-core/src/commune.rs": "30ffabaab971f8ac3206d2bb7d3ce1666c01d7ff352968f34c23a4c567728d48",
     "crates/ridge-core/src/events.rs": "59ef80d9276504e1e659a89687aabfb1b6823f4af031fb04747bca2e35d0a195",
@@ -119,7 +105,7 @@
     "scripts/windows-terminal-matrix.ps1": "ad532bc29fe50d9ea570c7d2291ae79aed02a1d1b6d4d97d5cefdbacac33ad58",
     "scripts/windows-terminal-spike.ps1": "f88ce38e547ff84d6145bb108a49df9d47c0fc60695f53cccaf2d26df236735a",
     "scripts/windows-zgx-compat.ps1": "31d51378e96d44dfb1e35ae1f57e2d6dbc9a882b8b7fd350a5c2e981a5bd2adc",
-    "specs/archive/l2-workspace-spike-001.md": "d037e4d2c48a566c53c702151459ca47ef1f36fffb12434d94c5a3fd5cef00f9",
+    "specs/archive/l2-workspace-spike-001.md": "d2ecfa5b19d09b3b5379a46b9078f39bc0ec2045b37cbe10508edb2c2dd51eac",
     "specs/l2-baseline-001.md": "4f8a3a9e8e506a989fa841ba969e6a4f2a73e4b9a25ba6443fe7c7808b493326",
     "specs/l2-local-zgx-001.md": "0ebb4b00757201a379afbacd5f889f0d0859b13a18d7eb6d4d06904d16dcdbb5",
     "specs/l2-perf-001.md": "273a846003d14cd52311ba0ff3c1f9920ca29c048b822fbea88464978fbf839d",
@@ -142,6 +128,6 @@
     "specs/l2-zgx-compat-001.md": "ef6e102075f218f903897af2519528b0556a85a34a08a642ac5a5f9d33daef8a",
     "specs/project.md": "f3552fd03e092f4e41c2c7c89cd1b9daf79468283df043a51ea06123eed022f5"
   },
-  "buildId": "BUILD-40dc5709befc",
-  "manifestHash": "40dc5709befc1515663db9d517754323fb8aff44c94c03e520db6f22ab8c1f2d"
+  "buildId": "BUILD-d728faa36f24",
+  "manifestHash": "d728faa36f244f6ae73a41092e31e0b6794269bba7bf65075e0c2abca2a32be5"
 }

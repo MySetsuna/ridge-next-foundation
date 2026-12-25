@@ -6,13 +6,7 @@ status: RETIRED
 lifecycle: ARCHIVED
 parent: L1-PROJECT-001
 code_targets:
-  - Cargo.toml
-  - Cargo.lock
-  - apps/ridge-workspace-spike/Cargo.toml
-  - apps/ridge-workspace-spike/src/main.rs
-  - scripts/windows-workspace-spike.ps1
-  - docs/development/workspace-spike.md
-  - docs/roadmap/00-foundation-and-validation.md
+  - docs/archive/workspace-spike.md
 archived_at: 2026-12-24T11:03:12.662Z
 archived_by_change: CHG-020
 ---
@@ -22,6 +16,8 @@ archived_by_change: CHG-020
 ## Goal
 
 Prototype the M00.3 workspace shell on the local zgx main integration: a dock sidebar with drag/reorder, editor tabs with close/reorder, split panes with tab groups, a modal dialog, a command palette, focus restoration and versioned layout persistence.
+
+> **Teardown (CHG-020, review D3):** the spike app, its smoke script and the workspace manifests' member entries were removed; the mechanism had already been absorbed into `docs/design/product-ux.md` section 3.7. The evidence document below is the node's only remaining code target (the sources live in git history).
 
 ## Requirements
 
