@@ -31,11 +31,11 @@ use ridge_core::{
 use ridge_ui::tokens as tok;
 use zgx::{
     compose::prelude::*,
-    input::{EventPhase, InputEvent, Key},
+    input::{EventPhase, InputEvent, Key, Modifiers},
     reactive::Signal,
 };
 use zgx_components::{PaletteCommand, command_palette};
-use zgx_desktop::{Application, WindowOptions};
+use zgx_desktop::{AppMenu, AppMenuEntry, Application, MenuAccelerator, WindowOptions};
 
 /// `…/RidgeNext/layout.json` under APPDATA, temp as the fallback (§3.6
 /// restores structure only; the file is versioned JSON).
@@ -634,7 +634,9 @@ fn build(cx: &mut zgx_desktop::WindowContext) {
         PaletteCommand::new("open-member-pane", "成员独立 pane"),
         PaletteCommand::new("open-history-pane", "历史独立 pane"),
     ];
-    let run = {
+    // One action set shared by the palette and the native menu (§3.1:
+    // keyboard / palette / native menu are three routes to one source).
+    let handle_cmd: Rc<dyn Fn(&str)> = Rc::new({
         let open_settings = open_settings.clone();
         let open_files = open_files.clone();
         let open_search = open_search.clone();
@@ -646,7 +648,11 @@ fn build(cx: &mut zgx_desktop::WindowContext) {
         let duplicate_workspace = duplicate_workspace.clone();
         let toggle_commune = toggle_commune.clone();
         let toggle_communion = toggle_communion.clone();
+        let palette_open = palette_open.clone();
         move |id: &str| match id {
+            "palette" => {
+                palette_open.set(true);
+            }
             "settings" => open_settings(),
             "split-right" => run_split(false),
             "split-down" => run_split(true),
@@ -661,6 +667,10 @@ fn build(cx: &mut zgx_desktop::WindowContext) {
             "toggle-communion" => toggle_communion(),
             _ => {}
         }
+    });
+    let run = {
+        let handle = handle_cmd.clone();
+        move |id: &str| handle(id)
     };
 
     // ---- header --------------------------------------------------------
@@ -966,6 +976,12 @@ fn build(cx: &mut zgx_desktop::WindowContext) {
         cx.ui.input.focus(&cx.ui.scene, Some(node));
     }
 
+    // The native menu routes into the same action set as the palette (§3.1).
+    {
+        let handle = handle_cmd.clone();
+        cx.on_menu_action(move |action| handle(&action.0));
+    }
+
     // Save structure and settings on close (§3.6 / §4.3: normal-close write).
     {
         let gather = gather.clone();
@@ -1026,15 +1042,74 @@ fn build(cx: &mut zgx_desktop::WindowContext) {
     }
 }
 
+/// The native application menu (§3.1 progressive enhancement): the same
+/// action ids as the palette — keyboard, palette and native menu are three
+/// routes to one set. What a platform cannot show, zgx leaves out with a
+/// stderr note; the palette stays the real path.
+fn app_menus() -> Vec<AppMenu> {
+    let ctrl_shift = |key: &str| {
+        MenuAccelerator::new(
+            Key::Character(key.to_string()),
+            Modifiers { control: true, shift: true, ..Default::default() },
+        )
+    };
+    let ctrl = |key: &str| {
+        MenuAccelerator::new(
+            Key::Character(key.to_string()),
+            Modifiers { control: true, ..Default::default() },
+        )
+    };
+    vec![
+        AppMenu::new(
+            "视图",
+            [
+                AppMenuEntry::item("命令面板", "palette").accelerator(ctrl_shift("p")),
+                AppMenuEntry::item("设置", "settings").accelerator(ctrl(",")),
+                AppMenuEntry::Separator,
+                AppMenuEntry::item("Files 视图", "focus-files"),
+                AppMenuEntry::item("Search 视图", "focus-search"),
+            ],
+        ),
+        AppMenu::new(
+            "终端",
+            [
+                AppMenuEntry::item("新建终端", "new-terminal"),
+                AppMenuEntry::Separator,
+                AppMenuEntry::item("在右侧分割", "split-right").accelerator(ctrl("\\")),
+                AppMenuEntry::item("在下侧分割", "split-down"),
+            ],
+        ),
+        AppMenu::new(
+            "工作区",
+            [
+                AppMenuEntry::item("新建未命名工作区", "new-workspace"),
+                AppMenuEntry::item("复制当前为新工作区", "dup-workspace"),
+            ],
+        ),
+        AppMenu::new(
+            "面板",
+            [
+                AppMenuEntry::item("Commune", "toggle-commune"),
+                AppMenuEntry::item("Communion", "toggle-communion"),
+                AppMenuEntry::Separator,
+                AppMenuEntry::item("成员独立 pane", "open-member-pane"),
+                AppMenuEntry::item("历史独立 pane", "open-history-pane"),
+            ],
+        ),
+    ]
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    Application::new()
-        .window(WindowOptions {
-            title: "Ridge Next".into(),
-            width: 1280.,
-            height: 800.,
-            ..Default::default()
-        })
-        .run(|cx| {
-            build(cx);
-        })
+    let app = Application::new().window(WindowOptions {
+        title: "Ridge Next".into(),
+        width: 1280.,
+        height: 800.,
+        ..Default::default()
+    });
+    let app =
+        app.menus(app_menus()).unwrap_or_else(|error| panic!("native menu model: {}", error.0));
+    app.run(|cx| {
+        build(cx);
+    })?;
+    Ok(())
 }
