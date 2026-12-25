@@ -8,6 +8,7 @@
 
 mod chrome;
 mod panes;
+mod remote;
 mod views;
 
 use std::{
@@ -19,6 +20,7 @@ use std::{
 };
 
 use panes::{CloseTabFn, Terminals, UiTab, ViewSlots, leaf_content, tab_strip};
+use remote::{RemoteState, remote_panel};
 use ridge_core::{
     layout::{self, AgentPanelState, LayoutState, PanelPlacement, TabKind, TabRef},
     settings::Settings,
@@ -158,6 +160,19 @@ fn build(cx: &mut zgx_desktop::WindowContext) {
     let search_submitted = ui.signal(String::new());
     let contents: Rc<RefCell<HashMap<String, Signal<String>>>> =
         Rc::new(RefCell::new(HashMap::new()));
+
+    // §3.8 remote slide-over state (session-scoped; persistence lands with
+    // the gateway service).
+    let remote_state = RemoteState {
+        open: ui.signal(false),
+        accept: ui.signal(false),
+        address: ui.signal(String::new()),
+        totp: ui.signal(String::new()),
+        advanced: ui.signal(false),
+        connect_note: ui.signal(String::new()),
+        gate_lan: ui.signal(false),
+        gate_public: ui.signal(false),
+    };
 
     let book = Rc::new(RefCell::new(WorkspaceBook::new("ridge-next-foundation")));
     let ws_entries = ui.signal(book.borrow().entries().to_vec());
@@ -573,11 +588,19 @@ fn build(cx: &mut zgx_desktop::WindowContext) {
             .child(chrome::lights())
             .child(chrome::avatar_menu(
                 avatar_open,
-                Rc::new(|| {
-                    println!("REMOTE connect (§3.8 slide-over lands with the remote increment)")
+                Rc::new({
+                    let remote_state = remote_state.clone();
+                    move || {
+                        remote_state.accept.set(false);
+                        remote_state.open.set(true);
+                    }
                 }),
-                Rc::new(|| {
-                    println!("REMOTE accept (§3.8 slide-over lands with the remote increment)")
+                Rc::new({
+                    let remote_state = remote_state.clone();
+                    move || {
+                        remote_state.accept.set(true);
+                        remote_state.open.set(true);
+                    }
                 }),
                 open_settings.clone(),
                 Rc::new(|| println!("SIGNOUT")),
@@ -775,11 +798,22 @@ fn build(cx: &mut zgx_desktop::WindowContext) {
         .child(header)
         .child(body.grow().w_full().flex_basis(0.))
         .child(command_palette(palette_open.clone(), move || commands.clone(), run))
+        .child(remote_panel(remote_state.clone()))
         .on_event({
             let palette_open = palette_open.clone();
             let open_settings = open_settings.clone();
             let run_split = run_split.clone();
+            let remote_open = remote_state.open.clone();
             move |cx| {
+                // Escape closes the remote slide-over first (§3.8); the
+                // workspace view underneath never changes.
+                if cx.phase == EventPhase::Bubble
+                    && let InputEvent::KeyDown { key: Key::Escape, .. } = &cx.event
+                    && remote_open.get()
+                {
+                    remote_open.set(false);
+                    cx.prevent_default();
+                }
                 if cx.phase == EventPhase::Bubble
                     && let InputEvent::KeyDown { key: Key::Character(c), modifiers, .. } = &cx.event
                     && modifiers.control
