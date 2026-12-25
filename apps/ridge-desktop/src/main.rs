@@ -7,10 +7,13 @@
 //! `ridge-core::layout` (load on start per §3.6, save on close).
 
 mod chrome;
+mod conpty;
 mod panels;
 mod panes;
 mod remote;
 mod splash;
+#[allow(dead_code)] // shared UI kit: some icons arrive with later screens
+mod ui;
 mod views;
 
 use std::{
@@ -31,11 +34,11 @@ use ridge_core::{
 use ridge_ui::tokens as tok;
 use zgx::{
     compose::prelude::*,
-    input::{EventPhase, InputEvent, Key, Modifiers},
+    input::{EventPhase, InputEvent, Key, PointerButton},
     reactive::Signal,
 };
 use zgx_components::{PaletteCommand, command_palette};
-use zgx_desktop::{AppMenu, AppMenuEntry, Application, MenuAccelerator, WindowOptions};
+use zgx_desktop::{Application, WindowOptions};
 
 /// `…/RidgeNext/layout.json` under APPDATA, temp as the fallback (§3.6
 /// restores structure only; the file is versioned JSON).
@@ -116,10 +119,34 @@ type SyncBook = Rc<dyn Fn()>;
 fn build(cx: &mut zgx_desktop::WindowContext) {
     let (loaded, recovery) = load_structure();
     let window_width = cx.window_info.bounds.with_untracked(|bounds| bounds.size.0.max(640)) as f32;
+    let (loaded_settings, settings_note) = load_settings();
     // The splash is skipped entirely under the system reduced-motion
     // preference (design-system §5: instant, never omitted content).
     let reduced_motion = {
         let themes = zgx::theme::Themes::of(&cx.ui.runtime);
+        // design-system §2 theme bridge (CHG-037): zgx built-in controls
+        // (menus, inputs, palette) take their tokens from the theme built out
+        // of the ridge-ui token mirror.
+        register_ridge_theme(&themes, loaded_settings.font_family.as_deref());
+        // Built-in zgx controls (button, text_input, menus) paint their focus
+        // ring with the zgx theme token `focus.ring`; point it at design-system
+        // `color.accent.default` so their ring hue matches our 2px accent ring
+        // (CHG-044). The 1px offset is zgx's own default - recorded as an
+        // upstream gap (design-system says 2px).
+        let accent = crate::panes::tok_rgb(tok::color::ACCENT_DEFAULT);
+        // `declare` only sets app-token defaults; the built-in platform
+        // theme already defines focus.ring, so the override has to go through
+        // the system-token layer, which applies over built-in themes
+        // (CHG-048).
+        themes.set_system_tokens([(
+            Into::<zgx::theme::TokenId>::into(zgx::theme::tok::FOCUS_RING),
+            Into::<zgx::theme::TokenInput>::into(zgx::scene::Color(
+                ((accent >> 16) & 0xff) as u8,
+                ((accent >> 8) & 0xff) as u8,
+                (accent & 0xff) as u8,
+                255,
+            )),
+        )]);
         themes.system_preferences().reduced_motion
     };
 
@@ -153,7 +180,6 @@ fn build(cx: &mut zgx_desktop::WindowContext) {
     let ws_open = ui.signal(false);
     let renaming = ui.signal(false);
     let rename_name = ui.signal(String::from("未命名工作区"));
-    let (loaded_settings, settings_note) = load_settings();
     let status =
         ui.signal([recovery, settings_note].into_iter().flatten().collect::<Vec<_>>().join("；"));
 
@@ -651,11 +677,21 @@ fn build(cx: &mut zgx_desktop::WindowContext) {
         let palette_open = palette_open.clone();
         move |id: &str| match id {
             "palette" => {
+                println!("PALETTE open");
                 palette_open.set(true);
             }
-            "settings" => open_settings(),
-            "split-right" => run_split(false),
-            "split-down" => run_split(true),
+            "settings" => {
+                println!("SETTINGS open");
+                open_settings();
+            }
+            "split-right" => {
+                println!("SPLIT right");
+                run_split(false);
+            }
+            "split-down" => {
+                println!("SPLIT down");
+                run_split(true);
+            }
             "new-terminal" => new_terminal(),
             "focus-files" => open_files(),
             "focus-search" => open_search(),
@@ -683,15 +719,34 @@ fn build(cx: &mut zgx_desktop::WindowContext) {
         let pick = switch_workspace.clone();
         let status = status.clone();
         let palette_open = palette_open.clone();
+        let window = cx.window.clone();
+        let maximized = cx.maximized.clone();
         row()
             .w_full()
             .h(tok::chrome::HEADER_HEIGHT as f32)
-            .px(14.)
-            .gap(10.)
+            .px(tok::space::S5 as f32)
+            .gap(tok::space::S4 as f32)
             .items_center()
-            .bg(rgba(0x1a1e269e))
+            .bg(rgba(crate::panes::tok_rgba(
+                tok::color::BG_SURFACE,
+                tok::material::SURFACE_OPACITY,
+            )))
             .backdrop_blur(tok::material::BLUR_MD_PX as f32)
-            .child(chrome::lights())
+            .child(chrome::lights(
+                {
+                    let window = window.clone();
+                    Rc::new(move || window.set_minimized(true))
+                },
+                {
+                    let window = window.clone();
+                    let maximized = maximized.clone();
+                    Rc::new(move || window.set_maximized(!maximized.with_untracked(|m| *m)))
+                },
+                {
+                    let window = window.clone();
+                    Rc::new(move || window.close())
+                },
+            ))
             .child(chrome::avatar_menu(
                 avatar_open,
                 Rc::new({
@@ -746,7 +801,7 @@ fn build(cx: &mut zgx_desktop::WindowContext) {
                 move || toggle()
             }))
             .child(
-                row().gap(6.).items_center().child(chrome::status_dot()).child(
+                row().gap(tok::space::S3 as f32).items_center().child(chrome::status_dot()).child(
                     text_signal({
                         let status = status.clone();
                         move || {
@@ -758,13 +813,40 @@ fn build(cx: &mut zgx_desktop::WindowContext) {
                     .text_color(rgb(crate::panes::tok_rgb(tok::color::FG_MUTED))),
                 ),
             )
-            .child(div().grow())
-            .child(chrome::kbd("⌘⇧P").on_click({
-                let palette_open = palette_open.clone();
-                move || {
-                    palette_open.set(true);
-                }
-            }))
+            .child({
+                // No native title bar (CHG-032): the header gap drags the
+                // window, and a double click toggles maximize.
+                let drag_window = window.clone();
+                let maximize_window = window.clone();
+                let maximized = maximized.clone();
+                div().grow().h_full().on_event(move |cx| {
+                    if let InputEvent::PointerDown { button: PointerButton::Primary, .. } =
+                        &cx.event
+                    {
+                        if cx.click_count() >= 2 {
+                            maximize_window.set_maximized(!maximized.with_untracked(|m| *m));
+                        } else {
+                            drag_window.drag_window();
+                        }
+                        cx.prevent_default();
+                    }
+                })
+            })
+            .child({
+                let open_palette = palette_open.clone();
+                let activate: Rc<dyn Fn()> = Rc::new(move || {
+                    open_palette.set(true);
+                });
+                crate::panes::focus_control(
+                    move || {
+                        chrome::kbd("⌘⇧P")
+                            .id("kbd-palette")
+                            .hover(crate::panes::hover_wash)
+                            .active(crate::panes::active_wash)
+                    },
+                    activate,
+                )
+            })
     };
 
     // ---- body: commune singleton panel (left column) over the editor -----
@@ -910,6 +992,8 @@ fn build(cx: &mut zgx_desktop::WindowContext) {
     let root = column()
         .w_full()
         .h_full()
+        .rounded(tok::radius::LG as f32)
+        .overflow_hidden()
         .bg(rgb(crate::panes::tok_rgb(tok::color::BG_CANVAS)))
         .child(header)
         .child(body.grow().w_full().flex_basis(0.))
@@ -942,15 +1026,21 @@ fn build(cx: &mut zgx_desktop::WindowContext) {
                     remote_open.set(false);
                     cx.prevent_default();
                 }
-                if cx.phase == EventPhase::Bubble
+                // The palette chord is global: handled in the capture phase so
+                // a focused terminal (which reads its own keys) never swallows
+                // it before the shell sees it (CHG-030 smoke evidence).
+                if cx.phase == EventPhase::Capture
                     && let InputEvent::KeyDown { key: Key::Character(c), modifiers, .. } = &cx.event
                     && modifiers.control
                     && !palette_open.get()
-                    && (c == "k" || (modifiers.shift && c == "p"))
+                    && (c.eq_ignore_ascii_case("k")
+                        || (modifiers.shift && c.eq_ignore_ascii_case("p")))
                 {
+                    println!("PALETTE open");
                     palette_open.set(true);
                     cx.prevent_default();
-                } else if cx.phase == EventPhase::Bubble
+                }
+                if cx.phase == EventPhase::Bubble
                     && let InputEvent::KeyDown { key: Key::Character(c), modifiers, .. } = &cx.event
                     && modifiers.control
                     && c == ","
@@ -970,16 +1060,73 @@ fn build(cx: &mut zgx_desktop::WindowContext) {
 
     let view = cx.render(root);
 
-    // Keyboard shortcuts need a focused node; the workspace dropdown anchor
-    // is the first focusable chrome element.
-    if let Some(node) = view.find("ws-more") {
-        cx.ui.input.focus(&cx.ui.scene, Some(node));
+    // Keyboard shortcuts need a focused node. Prefer the active terminal (the
+    // primary surface); fall back to the workspace-dropdown anchor when the
+    // active tab is a view.
+    {
+        let term1 = pane1_selected.with_untracked(|s| s.clone());
+        let term2 = pane2_selected.with_untracked(|s| s.clone());
+        let node = view
+            .find(&format!("term-{term1}"))
+            .or_else(|| view.find(&format!("term-{term2}")))
+            .or_else(|| view.find("ws-more"));
+        if let Some(node) = node {
+            cx.ui.input.focus(&cx.ui.scene, Some(node));
+        }
     }
 
-    // The native menu routes into the same action set as the palette (§3.1).
+    // E2E hook (CHG-048): focus a named node so the visual regression can
+    // prove the CHG-034 focus ring is painted (`RIDGE_FOCUS_NODE=ws-more`).
+    if let Ok(node_id) = std::env::var("RIDGE_FOCUS_NODE")
+        && !node_id.is_empty()
     {
-        let handle = handle_cmd.clone();
-        cx.on_menu_action(move |action| handle(&action.0));
+        let found = view.find(&node_id);
+        println!("FOCUS NODE {node_id} found={}", found.is_some());
+        if let Some(node) = found {
+            // After the splash and the startup focus re-assertions settle
+            // (CHG-030's deferred terminal focus runs 60ms after mount).
+            let scene = cx.ui.scene.clone();
+            let input = cx.ui.input.clone();
+            cx.tasks.spawn(async move {
+                zgx::timer::sleep(Duration::from_millis(1800)).await;
+                input.focus(&scene, Some(node));
+            });
+        }
+    }
+
+    // Re-assert terminal focus after every selection change: the terminal
+    // branch mounts after the signal flips, so focus waits one short task —
+    // the pattern the M00 terminal spike validated. View tabs fall back to
+    // the anchor so shortcuts never go dead.
+    {
+        let ws_node = view.find("ws-more");
+        for selected in [pane1_selected.clone(), pane2_selected.clone()] {
+            let terminals = terminals.clone();
+            let tasks = cx.tasks.clone();
+            let scene = cx.ui.scene.clone();
+            let input = cx.ui.input.clone();
+            let node = view.node();
+            cx.ui.bind(node, move || {
+                let id = selected.get();
+                if id.is_empty() {
+                    return;
+                }
+                let terminals = terminals.clone();
+                let tasks = tasks.clone();
+                let scene = scene.clone();
+                let input = input.clone();
+                tasks.spawn(async move {
+                    zgx::timer::sleep(Duration::from_millis(60)).await;
+                    let focused = terminals.borrow().get(&id).is_some_and(|session| {
+                        session.term.focus();
+                        true
+                    });
+                    if !focused && let Some(ws_node) = ws_node {
+                        input.focus(&scene, Some(ws_node));
+                    }
+                });
+            });
+        }
     }
 
     // Save structure and settings on close (§3.6 / §4.3: normal-close write).
@@ -1042,74 +1189,82 @@ fn build(cx: &mut zgx_desktop::WindowContext) {
     }
 }
 
-/// The native application menu (§3.1 progressive enhancement): the same
-/// action ids as the palette — keyboard, palette and native menu are three
-/// routes to one set. What a platform cannot show, zgx leaves out with a
-/// stderr note; the palette stays the real path.
-fn app_menus() -> Vec<AppMenu> {
-    let ctrl_shift = |key: &str| {
-        MenuAccelerator::new(
-            Key::Character(key.to_string()),
-            Modifiers { control: true, shift: true, ..Default::default() },
-        )
-    };
-    let ctrl = |key: &str| {
-        MenuAccelerator::new(
-            Key::Character(key.to_string()),
-            Modifiers { control: true, ..Default::default() },
-        )
-    };
-    vec![
-        AppMenu::new(
-            "视图",
-            [
-                AppMenuEntry::item("命令面板", "palette").accelerator(ctrl_shift("p")),
-                AppMenuEntry::item("设置", "settings").accelerator(ctrl(",")),
-                AppMenuEntry::Separator,
-                AppMenuEntry::item("Files 视图", "focus-files"),
-                AppMenuEntry::item("Search 视图", "focus-search"),
-            ],
-        ),
-        AppMenu::new(
-            "终端",
-            [
-                AppMenuEntry::item("新建终端", "new-terminal"),
-                AppMenuEntry::Separator,
-                AppMenuEntry::item("在右侧分割", "split-right").accelerator(ctrl("\\")),
-                AppMenuEntry::item("在下侧分割", "split-down"),
-            ],
-        ),
-        AppMenu::new(
-            "工作区",
-            [
-                AppMenuEntry::item("新建未命名工作区", "new-workspace"),
-                AppMenuEntry::item("复制当前为新工作区", "dup-workspace"),
-            ],
-        ),
-        AppMenu::new(
-            "面板",
-            [
-                AppMenuEntry::item("Commune", "toggle-commune"),
-                AppMenuEntry::item("Communion", "toggle-communion"),
-                AppMenuEntry::Separator,
-                AppMenuEntry::item("成员独立 pane", "open-member-pane"),
-                AppMenuEntry::item("历史独立 pane", "open-history-pane"),
-            ],
-        ),
-    ]
+/// Build the zgx theme from the ridge-ui token mirror (design-system §1)
+/// and make it current (CHG-037). zgx's built-in controls render from these
+/// tokens, so the palette, menus and fields follow the same palette as the
+/// app's own views.
+fn register_ridge_theme(themes: &zgx::theme::Themes, font_family: Option<&str>) {
+    use zgx::theme::{Theme, ThemeKind, tok as t};
+
+    let mut theme = Theme::new("ridge-dark", ThemeKind::Dark);
+    let colors = [
+        (t::BACKGROUND, tok::color::BG_CANVAS),
+        (t::SURFACE_SUNKEN, tok::color::BG_SUNKEN),
+        (t::SURFACE_BASE, tok::color::BG_PANEL),
+        (t::SURFACE_RAISED, tok::color::BG_SURFACE),
+        (t::SURFACE_OVERLAY, tok::color::BG_SURFACE),
+        (t::TEXT_PRIMARY, tok::color::FG_DEFAULT),
+        (t::TEXT_SECONDARY, tok::color::FG_MUTED),
+        (t::TEXT_TERTIARY, tok::color::FG_FAINT),
+        (t::TEXT_DISABLED, tok::color::FG_FAINT),
+        (t::BORDER, tok::color::BORDER_DEFAULT),
+        (t::BORDER_STRONG, tok::color::BORDER_STRONG),
+        (t::ACCENT, tok::color::ACCENT_DEFAULT),
+        (t::ACCENT_HOVER, tok::color::ACCENT_HOVER),
+        (t::ACCENT_TEXT, tok::color::FG_ON_ACCENT),
+        (t::DANGER, tok::color::STATUS_DANGER_FG),
+        (t::WARNING, tok::color::STATUS_WARNING_FG),
+        (t::SUCCESS, tok::color::STATUS_SUCCESS_FG),
+        (t::INFO, tok::color::STATUS_INFO_FG),
+        (t::SELECTION, tok::state::SELECTED),
+        (t::SELECTION_ITEM, tok::state::SELECTED),
+        (t::FOCUS_RING, tok::color::ACCENT_DEFAULT),
+        (t::HOVER, tok::state::HOVER),
+        (t::PRESSED, tok::state::ACTIVE),
+    ];
+    for (id, value) in colors {
+        match theme.clone().with_expr(id, value) {
+            Ok(next) => theme = next,
+            Err(err) => println!("THEME token {id:?} skipped: {err:?}"),
+        }
+    }
+    let mono =
+        font_family.filter(|value| !value.trim().is_empty()).unwrap_or(tok::font::CODE_FAMILY);
+    for (id, value) in [(t::FONT_MONO, mono), (t::FONT_SANS, tok::font::UI_FAMILY)] {
+        match theme.clone().with_expr(id, value) {
+            Ok(next) => theme = next,
+            Err(err) => println!("THEME token {id:?} skipped: {err:?}"),
+        }
+    }
+    themes.register(theme);
+    if let Err(err) = themes.set("ridge-dark") {
+        println!("THEME ridge-dark failed: {err:?}");
+    }
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let app = Application::new().window(WindowOptions {
-        title: "Ridge Next".into(),
-        width: 1280.,
-        height: 800.,
-        ..Default::default()
-    });
-    let app =
-        app.menus(app_menus()).unwrap_or_else(|error| panic!("native menu model: {}", error.0));
-    app.run(|cx| {
-        build(cx);
-    })?;
+    // Windows 10 needs Windows Terminal's ConPTY pair for mouse reporting;
+    // dev builds provision it once into the cache and place it beside the
+    // binary (CHG-047). Windows 11 and already-provisioned hosts do nothing.
+    conpty::ensure_pair_in_dev();
+    // No native menu bar (CHG-030 product decision): the header is entirely
+    // self-drawn; the palette and the rendered menu component are the only
+    // menu surfaces. The capability stays verified in design-system §8.
+    Application::new()
+        .window(WindowOptions {
+            title: "Ridge Next".into(),
+            width: 1280.,
+            height: 800.,
+            // The header is entirely self-drawn (design-system §7, CHG-032):
+            // no native title bar, the three lights are the window controls.
+            decorations: false,
+            // Whole-window rounded corners (CHG-049): a transparent window
+            // lets the root's rounded canvas shape the four corners.
+            transparent: true,
+            ..Default::default()
+        })
+        .run(|cx| {
+            build(cx);
+        })?;
     Ok(())
 }

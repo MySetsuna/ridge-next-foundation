@@ -11,80 +11,136 @@ use ridge_core::workspace::WorkspaceEntry;
 use ridge_ui::tokens as tok;
 use zgx::{compose::prelude::*, reactive::Signal};
 
-use crate::panes::{tok_rgb, tok_rgb_alpha};
+use crate::panes::{active_wash, focus_control, focus_ring, hover_wash, tok_rgb, tok_rgb_alpha};
 
 /// Window-control dots are OS chrome, outside the product token surface.
 const LIGHT_CLOSE: u32 = 0xff5f57;
 const LIGHT_MINIMIZE: u32 = 0xfebc2e;
 const LIGHT_MAXIMIZE: u32 = 0x28c840;
-/// Avatar surface: accent-subtle with a lit edge; the dot is status success.
-const AVATAR_BG: u32 = 0x16233a;
-const AVATAR_EDGE: u32 = 0x78a0ff;
-
-/// The three window controls, pinned at the top-left corner.
-pub fn lights() -> View {
-    row()
-        .gap(8.)
-        .items_center()
-        .child(dot(LIGHT_CLOSE))
-        .child(dot(LIGHT_MINIMIZE))
-        .child(dot(LIGHT_MAXIMIZE))
+/// The three window controls, pinned at the top-left corner. With no native
+/// title bar (CHG-032) these dots are the window's only close / minimize /
+/// maximize affordance: each is a 24px hit target with the state hover wash.
+pub fn lights(
+    on_minimize: Rc<dyn Fn()>,
+    on_maximize: Rc<dyn Fn()>,
+    on_close: Rc<dyn Fn()>,
+) -> View {
+    // Window controls sit at the top-left on every platform (CHG-049); macOS
+    // keeps the traffic-light order (close, minimize, maximize), Windows and
+    // Linux show the window function keys (minimize, maximize, close).
+    let row = row().gap(tok::space::S2 as f32).items_center();
+    if cfg!(target_os = "macos") {
+        row.child(light(LIGHT_CLOSE, "关闭窗口", on_close))
+            .child(light(LIGHT_MINIMIZE, "最小化", on_minimize))
+            .child(light(LIGHT_MAXIMIZE, "最大化 / 还原", on_maximize))
+    } else {
+        row.child(light(LIGHT_MINIMIZE, "最小化", on_minimize))
+            .child(light(LIGHT_MAXIMIZE, "最大化 / 还原", on_maximize))
+            .child(light(LIGHT_CLOSE, "关闭窗口", on_close))
+    }
 }
 
-fn dot(color: u32) -> View {
-    div().w(11.).h(11.).rounded(999.).bg(rgb(color))
+fn light(color: u32, label: &'static str, on_click: Rc<dyn Fn()>) -> View {
+    let action = on_click.clone();
+    focus_control(
+        move || {
+            div()
+                .w(24.)
+                .h(24.)
+                .rounded(tok::radius::FULL as f32)
+                .items_center()
+                .justify_center()
+                .hover(hover_wash)
+                .active(active_wash)
+                .child(div().w(11.).h(11.).rounded(tok::radius::FULL as f32).bg(rgb(color)))
+                .tooltip(label)
+        },
+        action,
+    )
 }
 
 /// Status pill dot (logged-in / online).
 pub fn status_dot() -> View {
-    div().w(7.).h(7.).rounded(999.).bg(rgb(tok_rgb(tok::color::STATUS_SUCCESS_FG)))
+    div()
+        .w(7.)
+        .h(7.)
+        .rounded(tok::radius::FULL as f32)
+        .bg(rgb(tok_rgb(tok::color::STATUS_SUCCESS_FG)))
 }
 
 /// `Ctrl+Shift+P`-style key hint.
 pub fn kbd(label: &str) -> View {
     div()
-        .px(7.)
-        .py(3.)
+        .px(tok::space::S4 as f32)
+        .py(tok::space::S1 as f32)
         .rounded(tok::radius::SM as f32)
         .bg(rgba(tok_rgb_alpha(tok::state::HOVER)))
-        .border(1.)
-        .border_color(rgb(tok_rgb(tok::color::BORDER_DEFAULT)))
-        .child(text(label).text_size(10.).text_color(rgb(tok_rgb(tok::color::FG_FAINT))))
-}
-
-/// A header workspace tab: rounded pill, selected = state background.
-pub fn ws_tab(name: String, active: bool, on_click: impl Fn() + 'static) -> View {
-    div()
-        .h(24.)
-        .px(10.)
-        .rounded(tok::radius::MD as f32)
-        .items_center()
-        .bg(if active { rgba(tok_rgb_alpha(tok::state::SELECTED)) } else { rgba(0x00000000) })
-        .child(text(name).text_size(tok::font::UI_SIZE_XS as f32).text_color(rgb(tok_rgb(
-            if active { tok::color::FG_DEFAULT } else { tok::color::FG_MUTED },
-        ))))
-        .on_click(on_click)
-}
-
-/// A singleton agent pill (`Commune ▾` / `Communion ▾`): click toggles the
-/// panel (§3.9), the chevron is decorative in v1.
-pub fn agent_pill(label: &'static str, on_click: impl Fn() + 'static) -> View {
-    div()
-        .h(24.)
-        .px(12.)
-        .gap(6.)
-        .rounded(999.)
-        .items_center()
-        .bg(rgba(0x12ffffff))
         .border(1.)
         .border_color(rgb(tok_rgb(tok::color::BORDER_DEFAULT)))
         .child(
             text(label)
                 .text_size(tok::font::UI_SIZE_XS as f32)
-                .text_color(rgb(tok_rgb(tok::color::FG_DEFAULT))),
+                .text_color(rgb(tok_rgb(tok::color::FG_FAINT))),
         )
-        .child(text("▼").text_size(8.).text_color(rgb(tok_rgb(tok::color::FG_FAINT))))
-        .on_click(on_click)
+}
+
+/// A header workspace tab: rounded pill, selected = state background.
+pub fn ws_tab(name: String, active: bool, on_click: impl Fn() + 'static) -> View {
+    let action: Rc<dyn Fn()> = Rc::new(on_click);
+    focus_control(
+        move || {
+            div()
+                .h(24.)
+                .px(tok::space::S5 as f32)
+                .rounded(tok::radius::MD as f32)
+                .items_center()
+                .border(1.)
+                .border_color(rgb(0))
+                .bg(if active {
+                    rgba(tok_rgb_alpha(tok::state::SELECTED))
+                } else {
+                    rgba(0x00000000)
+                })
+                .child(text(name).text_size(tok::font::UI_SIZE_XS as f32).text_color(rgb(tok_rgb(
+                    if active { tok::color::FG_DEFAULT } else { tok::color::FG_MUTED },
+                ))))
+                .hover(hover_wash)
+                .active(active_wash)
+        },
+        action,
+    )
+}
+
+/// A singleton agent pill (`Commune ▾` / `Communion ▾`): click toggles the
+/// panel (§3.9), the chevron is decorative in v1.
+pub fn agent_pill(label: &'static str, on_click: impl Fn() + 'static) -> View {
+    let action: Rc<dyn Fn()> = Rc::new(on_click);
+    focus_control(
+        move || {
+            row()
+                .h(24.)
+                .px(tok::space::S5 as f32)
+                .gap(tok::space::S3 as f32)
+                .rounded(tok::radius::FULL as f32)
+                .items_center()
+                .bg(rgba(tok_rgb_alpha(tok::state::HOVER)))
+                .border(1.)
+                .border_color(rgb(tok_rgb(tok::color::BORDER_DEFAULT)))
+                .child(
+                    text(label)
+                        .text_size(tok::font::UI_SIZE_XS as f32)
+                        .text_color(rgb(tok_rgb(tok::color::FG_DEFAULT))),
+                )
+                .child(crate::ui::icon(
+                    crate::ui::ICON_CHEVRON_DOWN,
+                    10.0,
+                    tok_rgb(tok::color::FG_FAINT),
+                ))
+                .hover(hover_wash)
+                .active(active_wash)
+        },
+        action,
+    )
 }
 
 /// The account avatar: circle initial + login dot, anchoring the permission
@@ -99,27 +155,43 @@ pub fn avatar_menu(
     let anchor = row()
         .id("avatar")
         .items_end()
-        .gap(1.)
+        .gap(tok::space::S1 as f32)
         .child(
             div()
                 .w(24.)
                 .h(24.)
-                .rounded(999.)
+                .rounded(tok::radius::FULL as f32)
                 .items_center()
-                .bg(rgb(AVATAR_BG))
+                .bg(rgb(tok_rgb(tok::color::ACCENT_SUBTLE)))
+                .hover(hover_wash)
+                .active(active_wash)
                 .border(1.)
-                .border_color(rgb(AVATAR_EDGE))
-                .child(text("Z").text_size(11.).text_color(rgb(0x9db8e8))),
+                .border_color(rgb(tok_rgb(tok::color::ACCENT_HOVER)))
+                .child(
+                    text("Z")
+                        .text_size(tok::font::UI_SIZE_XS as f32)
+                        .text_color(rgb(tok_rgb(tok::color::FG_ON_ACCENT))),
+                ),
         )
-        .child(div().w(7.).h(7.).rounded(999.).bg(rgb(tok_rgb(tok::color::STATUS_SUCCESS_FG))));
+        .child(
+            div()
+                .w(7.)
+                .h(7.)
+                .rounded(tok::radius::FULL as f32)
+                .bg(rgb(tok_rgb(tok::color::STATUS_SUCCESS_FG))),
+        );
     let item = |label: &str, action: Rc<dyn Fn()>| {
         let action = action.clone();
         menu_item(label.to_string()).on_click(move || action())
     };
     menu("账号", open, anchor)
-        .child(div().px(10.).py(6.).child(
-            text("zengziyu · 已登录").text_size(10.).text_color(rgb(tok_rgb(tok::color::FG_MUTED))),
-        ))
+        .child(
+            div().px(tok::space::S4 as f32).py(tok::space::S3 as f32).child(
+                text("zengziyu · 已登录")
+                    .text_size(tok::font::UI_SIZE_XS as f32)
+                    .text_color(rgb(tok_rgb(tok::color::FG_MUTED))),
+            ),
+        )
         .child(menu_sep())
         .child(item("远程 · 接入（出站）", on_connect))
         .child(item("远程 · 被接入（入站）", on_accept))
@@ -150,12 +222,16 @@ pub fn ws_dropdown(
 ) -> View {
     let anchor = div()
         .id("ws-more")
+        .w(24.)
         .h(24.)
-        .px(8.)
         .rounded(tok::radius::MD as f32)
         .items_center()
-        .bg(rgba(0x0a000000))
-        .child(text("▾").text_size(10.).text_color(rgb(tok_rgb(tok::color::FG_MUTED))));
+        .justify_center()
+        .hover(hover_wash)
+        .active(active_wash)
+        .focusable(true)
+        .focus(focus_ring)
+        .child(crate::ui::icon(crate::ui::ICON_CHEVRON_DOWN, 10.0, tok_rgb(tok::color::FG_MUTED)));
     let key_entries = entries.clone();
     let item_entries = entries.clone();
     let pick_current = current.clone();
@@ -202,15 +278,19 @@ pub fn ws_dropdown(
                 let input_signal = rename_text.clone();
                 let value = rename_text.clone();
                 row()
-                    .gap(6.)
-                    .px(8.)
-                    .py(4.)
+                    .gap(tok::space::S3 as f32)
+                    .px(tok::space::S4 as f32)
+                    .py(tok::space::S2 as f32)
                     .items_center()
-                    .child(text_input("工作区名", input_signal).w(150.).h(26.))
+                    .child(
+                        text_input("工作区名", input_signal)
+                            .w(150.)
+                            .h(tok::density::CONTROL_HEIGHT as f32),
+                    )
                     .child(
                         button()
-                            .h(26.)
-                            .px(8.)
+                            .h(tok::density::CONTROL_HEIGHT as f32)
+                            .px(tok::space::S4 as f32)
                             .rounded(tok::radius::SM as f32)
                             .bg(rgba(tok_rgb_alpha(tok::state::SELECTED)))
                             .child(text_span_ok())
@@ -221,7 +301,9 @@ pub fn ws_dropdown(
 }
 
 fn text_span_ok() -> View {
-    text("↵ 确认").text_size(10.).text_color(rgb(tok_rgb(tok::color::FG_DEFAULT)))
+    text("↵ 确认")
+        .text_size(tok::font::UI_SIZE_XS as f32)
+        .text_color(rgb(tok_rgb(tok::color::FG_DEFAULT)))
 }
 
 fn menu_sep() -> View {

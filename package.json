@@ -1,0 +1,10 @@
+{
+  "name": "ridge-next-foundation",
+  "private": true,
+  "scripts": {
+    "stc": "node node_modules/@mysetsuna/spectree/dist/src/cli.js"
+  },
+  "devDependencies": {
+    "@mysetsuna/spectree": "0.4.0"
+  }
+}

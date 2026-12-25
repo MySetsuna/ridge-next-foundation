@@ -1,15 +1,17 @@
 {
+  "$schema": "https://opencode.ai/config.json",
   "mcp": {
     "servers": {
       "spectree": {
         "type": "local",
         "command": [
           "D:\\nvm\\v24.24.0\\node.exe",
-          "D:\\nvm\\v24.24.0\\node_modules\\@mysetsuna\\spectree\\dist\\src\\cli.js",
+          "node_modules\\@mysetsuna\\spectree\\dist\\src\\cli.js",
           "mcp-stdio",
           "--root",
           "D:\\Coding\\ridge-next-foundation"
-        ]
+        ],
+        "cwd": "."
       }
     }
   }

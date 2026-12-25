@@ -18,16 +18,25 @@ use ridge_core::layout::{HistoryMode, TabKind};
 use ridge_ui::tokens as tok;
 use zgx::{
     compose::{Context, prelude::*},
+    input::{EventPhase, InputEvent, Key},
     reactive::Signal,
-    terminal::{Terminal, TerminalOptions, terminal},
+    scene::Color,
+    terminal::{Terminal, TerminalColors, TerminalOptions, terminal},
 };
 use zgx_desktop::WindowBounds;
 
 pub type SelectTab = Rc<dyn Fn(String)>;
 pub type CloseTabFn = Rc<dyn Fn(String)>;
+/// A live terminal session: the controller plus its retained event
+/// subscription — events (output/title/pwd/process) are both the shell's
+/// diagnostics and the smoke script's PTY evidence.
+pub struct Session {
+    pub term: Terminal,
+    _events: zgx::terminal::TerminalSubscription,
+}
 /// Live terminal sessions keyed by tab id; dropping a session ends its PTY
 /// (plain shell close = kill, `product-ux.md` §3.3).
-pub type Terminals = Rc<RefCell<HashMap<String, Terminal>>>;
+pub type Terminals = Rc<RefCell<HashMap<String, Session>>>;
 
 /// One view-stack entry the UI shows (persisted as `TabRef`: id + kind).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -77,6 +86,109 @@ fn selected_bg(selected: Signal<String>, id: String) -> impl Fn() -> Styles {
     }
 }
 
+/// Design-system §6 focus ring: 2px `color.accent.default` with a 2px offset.
+pub fn focus_ring(style: Styles) -> Styles {
+    style
+        .outline_width(tok::focus::WIDTH as f32)
+        .outline_color(rgb(tok_rgb(tok::color::ACCENT_DEFAULT)))
+        .outline_offset(tok::focus::OFFSET as f32)
+        // Fallback ring: zgx does not paint an outline from the focus variant
+        // for plain containers, so the focus state also carries the 2px
+        // accent border (CHG-048).
+        .border(tok::focus::WIDTH as f32)
+        .border_color(rgb(tok_rgb(tok::color::ACCENT_DEFAULT)))
+}
+
+/// Custom controls are a `div` + `on_click`, which only answers the pointer.
+/// This adds Enter/Space activation so a focused control behaves like the
+/// prototype's native button (design-system §6, CHG-035).
+pub fn key_activate(view: View, action: Rc<dyn Fn()>) -> View {
+    view.on_event(move |cx| {
+        if cx.phase == EventPhase::Capture {
+            return;
+        }
+        if let InputEvent::KeyDown { key, .. } = &cx.event {
+            let activates = match key {
+                Key::Enter => true,
+                Key::Character(c) if c == " " => true,
+                _ => false,
+            };
+            if activates {
+                cx.prevent_default();
+                action();
+            }
+        }
+    })
+}
+
+/// A custom control with a self-managed focus ring (CHG-048).
+///
+/// zgx's `.focus()` style variant depends on its internal focus_visible flag
+/// and does not paint a ring for plain containers, so the control tracks
+/// `InputEvent::Focus` / `Blur` itself and paints the design-system focus ring
+/// (2px color.accent.default) through a reactive style, and answers Enter /
+/// Space with the same action as a pointer click.
+pub fn focus_control(build: impl FnOnce() -> View + 'static, action: Rc<dyn Fn()>) -> View {
+    component(move |cx| {
+        let focused = cx.state(false);
+        let on_focus = focused.clone();
+        let on_blur = focused.clone();
+        let style_state = focused.clone();
+        let key_action = action.clone();
+        let click_action = action;
+        build()
+            .focusable(true)
+            .reactive_style(move || {
+                if style_state.get() {
+                    Styles::new()
+                        .outline_width(tok::focus::WIDTH as f32)
+                        .outline_color(rgb(tok_rgb(tok::color::ACCENT_DEFAULT)))
+                        .outline_offset(tok::focus::OFFSET as f32)
+                        .border(tok::focus::WIDTH as f32)
+                        .border_color(rgb(tok_rgb(tok::color::ACCENT_DEFAULT)))
+                } else {
+                    Styles::new()
+                }
+            })
+            .on_event(move |cx| match &cx.event {
+                InputEvent::Focus => {
+                    on_focus.set(true);
+                }
+                InputEvent::Blur => {
+                    on_blur.set(false);
+                }
+                _ => {}
+            })
+            .on_event(move |cx| {
+                if cx.phase == EventPhase::Capture {
+                    return;
+                }
+                if let InputEvent::KeyDown { key, .. } = &cx.event {
+                    let fires = match key {
+                        Key::Enter => true,
+                        Key::Character(c) if c == " " => true,
+                        _ => false,
+                    };
+                    if fires {
+                        cx.prevent_default();
+                        key_action();
+                    }
+                }
+            })
+            .on_click(move || click_action())
+    })
+}
+
+/// Pointer hover wash (`state.hover`), merged over a view's own styles.
+pub fn hover_wash(style: Styles) -> Styles {
+    style.bg(rgba(tok_rgb_alpha(tok::state::HOVER)))
+}
+
+/// Pressed wash (`state.active`).
+pub fn active_wash(style: Styles) -> Styles {
+    style.bg(rgba(tok_rgb_alpha(tok::state::ACTIVE)))
+}
+
 /// `rgba(r,g,b,a)` token string → `0xRRGGBBAA`.
 pub fn tok_rgb_alpha(token: &str) -> u32 {
     let inner = token.trim_start_matches("rgba(").trim_end_matches(')');
@@ -95,6 +207,47 @@ pub fn tok_rgb_alpha(token: &str) -> u32 {
 /// `#rrggbb` token string → `0xRRGGBB`.
 pub fn tok_rgb(hex: &str) -> u32 {
     u32::from_str_radix(hex.trim_start_matches('#'), 16).unwrap_or(0)
+}
+
+/// `#rrggbb` token string → zgx `Color` (opaque).
+fn hex_color(hex: &str) -> Color {
+    let rgb = tok_rgb(hex);
+    Color(((rgb >> 16) & 0xff) as u8, ((rgb >> 8) & 0xff) as u8, (rgb & 0xff) as u8, 255)
+}
+
+/// `rgba(r,g,b,a)` token string → zgx `Color`.
+fn rgba_color(token: &str) -> Color {
+    let argb = tok_rgb_alpha(token);
+    Color(
+        ((argb >> 24) & 0xff) as u8,
+        ((argb >> 16) & 0xff) as u8,
+        ((argb >> 8) & 0xff) as u8,
+        (argb & 0xff) as u8,
+    )
+}
+
+/// The terminal surface colors of design-system §1.4 (`terminal.*`).
+///
+/// The 16 ANSI entries, foreground/background, cursor and selection all come
+/// from `ridge-ui::tokens` so the terminal matches the design authority and
+/// follows the same single source as the chrome (CHG-033).
+pub fn terminal_colors() -> TerminalColors {
+    TerminalColors {
+        foreground: Some(hex_color(tok::terminal::FG)),
+        background: Some(hex_color(tok::terminal::BG)),
+        cursor: Some(hex_color(tok::terminal::CURSOR)),
+        cursor_text: Some(hex_color(tok::terminal::CURSOR_TEXT)),
+        selection_background: Some(rgba_color(tok::terminal::SELECTION_BG)),
+        selection_foreground: None,
+        ansi: std::array::from_fn(|index| Some(hex_color(tok::terminal::ANSI[index]))),
+    }
+}
+
+/// `#rrggbb` token string + opacity → `0xRRGGBBAA` (glass surfaces keep the
+/// token's hue and take their translucency from the material/density rules).
+pub fn tok_rgba(hex: &str, opacity: f32) -> u32 {
+    let alpha = (opacity * 255.0).round().clamp(0.0, 255.0) as u32;
+    (tok_rgb(hex) << 8) | alpha
 }
 
 /// Ellipsize a cwd to its tail — the header shows a collapsed path.
@@ -127,9 +280,12 @@ pub fn pane_title_row(
         if id.is_empty() {
             return String::new();
         }
-        let Some(term) = terminals.borrow().get(&id).cloned() else {
+        let map = terminals.borrow();
+        let Some(session) = map.get(&id) else {
             return String::new();
         };
+        let term = session.term.clone();
+        drop(map);
         let state = term.state();
         let snapshot = state.get();
         let has_osc = !snapshot.title.is_empty();
@@ -147,8 +303,10 @@ pub fn pane_title_row(
             }
         }
     })
-    .text_size(10.)
+    .text_size(tok::font::UI_SIZE_XS as f32)
     .text_color(rgb(tok_rgb(tok::color::FG_MUTED)))
+    .max_w(320.)
+    .truncate()
 }
 
 /// The floating tab strip: pill tabs with margins over the 28px pane header
@@ -163,12 +321,16 @@ pub fn tab_strip(
 ) -> View {
     let key_tabs = tabs.clone();
     let item_tabs = tabs.clone();
+    let new_tab_tabs = tabs.clone();
+    let new_tab_selected = selected.clone();
     let strip = row()
         .w_full()
         .h(tok::chrome::TAB_HEIGHT as f32)
-        .px(6.)
-        .gap(4.)
+        .px(tok::space::S3 as f32)
+        .gap(tok::space::S2 as f32)
         .items_center()
+        .flex_nowrap()
+        .overflow_hidden()
         .child(keyed(
             move || key_tabs.get().iter().map(|t| t.id.clone()).collect::<Vec<_>>(),
             move |id: String, _cx: &mut Context| {
@@ -183,92 +345,182 @@ pub fn tab_strip(
                 let label = lookup_tabs
                     .with_untracked(|list| list.iter().find(|tab| tab.id == id).map(label_for))
                     .unwrap_or_else(|| id.clone());
+                let kind = lookup_tabs
+                    .with_untracked(|list| list.iter().find(|tab| tab.id == id).map(|tab| tab.kind))
+                    .unwrap_or(TabKind::Terminal);
+                let icon_path = match kind {
+                    TabKind::Terminal => crate::ui::ICON_TERMINAL,
+                    TabKind::File => crate::ui::ICON_FILE,
+                    TabKind::Chat => crate::ui::ICON_CHAT,
+                    _ => crate::ui::ICON_PEOPLE,
+                };
                 let drag_id = id.clone();
                 let drop_id = id.clone();
                 let close_id = id.clone();
                 let select_id = id.clone();
-                div()
-                    .id(format!("tab-{id}"))
-                    .h(22.)
-                    .px(10.)
-                    .gap(7.)
-                    .items_center()
-                    .rounded(tok::radius::MD as f32)
-                    .reactive_style(selected_bg(style_selected, id.clone()))
-                    .child(text(label).text_size(tok::font::UI_SIZE_XS as f32))
-                    .child(
-                        div()
-                            .id(format!("close-{close_id}"))
-                            .w(14.)
-                            .h(14.)
-                            .rounded(tok::radius::SM as f32)
-                            .items_center()
-                            .child(
-                                text("✕")
-                                    .text_size(9.)
-                                    .text_color(rgb(tok_rgb(tok::color::FG_FAINT))),
-                            )
-                            .on_click({
-                                let on_close = close_fn.clone();
-                                let tabs_for_check = select_tabs.clone();
-                                let selected = close_selected.clone();
-                                let id = close_id.clone();
-                                move || {
-                                    on_close(id.clone());
-                                    // If the closed tab was selected, fall back
-                                    // to a neighbour (target runs before bubble).
-                                    let still = tabs_for_check
-                                        .with_untracked(|list| list.iter().any(|tab| tab.id == id));
-                                    if !still && selected.with_untracked(|s| *s == id) {
-                                        let neighbour = tabs_for_check.with_untracked(|list| {
-                                            list.first().map(|tab| tab.id.clone())
-                                        });
-                                        if let Some(next) = neighbour {
-                                            selected.set(next);
-                                        }
-                                    }
-                                }
-                            }),
-                    )
-                    .on_click({
-                        let on_select = select_fn.clone();
-                        let tabs = select_tabs.clone();
-                        let selected = click_selected.clone();
-                        let id = select_id.clone();
-                        move || {
-                            // A bubbled click after close must not reselect a
-                            // tab that no longer exists.
-                            if tabs.with_untracked(|list| list.iter().any(|tab| tab.id == id)) {
-                                selected.set(id.clone());
-                                on_select(id.clone());
+                // Shared pointer/keyboard actions (CHG-035): select and close
+                // keep one semantics for click and Enter/Space.
+                let select_action: Rc<dyn Fn()> = {
+                    let on_select = select_fn.clone();
+                    let tabs = select_tabs.clone();
+                    let selected = click_selected.clone();
+                    let id = select_id.clone();
+                    Rc::new(move || {
+                        // A bubbled click after close must not reselect a
+                        // tab that no longer exists.
+                        if tabs.with_untracked(|list| list.iter().any(|tab| tab.id == id)) {
+                            selected.set(id.clone());
+                            on_select(id.clone());
+                        }
+                    })
+                };
+                let close_action: Rc<dyn Fn()> = {
+                    let on_close = close_fn.clone();
+                    let tabs_for_check = select_tabs.clone();
+                    let selected = close_selected.clone();
+                    let id = close_id.clone();
+                    Rc::new(move || {
+                        on_close(id.clone());
+                        // If the closed tab was selected, fall back to a
+                        // neighbour (target runs before bubble).
+                        let still = tabs_for_check
+                            .with_untracked(|list| list.iter().any(|tab| tab.id == id));
+                        if !still && selected.with_untracked(|s| *s == id) {
+                            let neighbour = tabs_for_check
+                                .with_untracked(|list| list.first().map(|tab| tab.id.clone()));
+                            if let Some(next) = neighbour {
+                                selected.set(next);
                             }
                         }
                     })
-                    .on_drag(move || drag_id.clone())
-                    .drag_preview(|dragged: &String| {
-                        div()
-                            .px(8.)
-                            .py(4.)
-                            .rounded(tok::radius::MD as f32)
-                            .bg(rgba(tok_rgb_alpha(tok::state::SELECTED)))
-                            .child(text(dragged.clone()).text_size(tok::font::UI_SIZE_XS as f32))
-                    })
-                    .on_drop(move |dragged: &String, _| {
-                        if dragged == &drop_id {
-                            return;
-                        }
-                        drop_tabs.update(|list| {
-                            let Some(from) = list.iter().position(|tab| tab.id == *dragged) else {
+                };
+                let select_key = select_action.clone();
+                key_activate(
+                    row()
+                        .id(format!("tab-{id}"))
+                        .h(24.)
+                        .px(tok::space::S4 as f32)
+                        .gap(tok::space::S3 as f32)
+                        .items_center()
+                        .rounded(tok::radius::MD as f32)
+                        .reactive_style(selected_bg(style_selected.clone(), id.clone()))
+                        .hover(hover_wash)
+                        .focusable(true)
+                        .focus(focus_ring)
+                        .child({
+                            let selected = style_selected.clone();
+                            let id = select_id.clone();
+                            let label = label.clone();
+                            switch(
+                                move || selected.get() == id,
+                                move |active: bool, _cx: &mut Context| {
+                                    let color = tok_rgb(if active {
+                                        tok::color::FG_DEFAULT
+                                    } else {
+                                        tok::color::FG_FAINT
+                                    });
+                                    row()
+                                        .gap(tok::space::S3 as f32)
+                                        .items_center()
+                                        .child(crate::ui::icon(icon_path, 13.0, color))
+                                        .child(
+                                            text(label.clone())
+                                                .text_size(tok::font::UI_SIZE_XS as f32)
+                                                .text_color(rgb(color)),
+                                        )
+                                },
+                            )
+                        })
+                        .child({
+                            let selected = style_selected.clone();
+                            let id = select_id.clone();
+                            switch(
+                                move || selected.get() == id,
+                                move |active: bool, _cx: &mut Context| {
+                                    if !active {
+                                        return div();
+                                    }
+                                    let key = close_action.clone();
+                                    let click = close_action.clone();
+                                    key_activate(
+                                        div()
+                                            .id(format!("close-{close_id}"))
+                                            .w(14.)
+                                            .h(14.)
+                                            .rounded(tok::radius::SM as f32)
+                                            .items_center()
+                                            .child(crate::ui::close_icon())
+                                            .hover(hover_wash)
+                                            .focusable(true)
+                                            .focus(focus_ring)
+                                            .on_click(move || click()),
+                                        key,
+                                    )
+                                },
+                            )
+                        })
+                        .on_click(move || select_action())
+                        .on_drag(move || drag_id.clone())
+                        .drag_preview(|dragged: &String| {
+                            div()
+                                .px(tok::space::S4 as f32)
+                                .py(tok::space::S2 as f32)
+                                .rounded(tok::radius::MD as f32)
+                                .bg(rgba(tok_rgb_alpha(tok::state::SELECTED)))
+                                .child(
+                                    text(dragged.clone()).text_size(tok::font::UI_SIZE_XS as f32),
+                                )
+                        })
+                        .on_drop(move |dragged: &String, _| {
+                            if dragged == &drop_id {
                                 return;
-                            };
-                            let moved = list.remove(from);
-                            let to =
-                                list.iter().position(|tab| tab.id == drop_id).unwrap_or(list.len());
-                            list.insert(to, moved);
-                        });
-                    })
+                            }
+                            drop_tabs.update(|list| {
+                                let Some(from) = list.iter().position(|tab| tab.id == *dragged)
+                                else {
+                                    return;
+                                };
+                                let moved = list.remove(from);
+                                let to = list
+                                    .iter()
+                                    .position(|tab| tab.id == drop_id)
+                                    .unwrap_or(list.len());
+                                list.insert(to, moved);
+                            });
+                        }),
+                    select_key,
+                )
             },
         ));
+    let new_tabs = new_tab_tabs;
+    let new_selected = new_tab_selected;
+    let new_tab_action: Rc<dyn Fn()> = Rc::new(move || {
+        let next = new_tabs.with_untracked(|list| {
+            list.iter()
+                .filter_map(|tab| {
+                    tab.id.strip_prefix("terminal-").and_then(|n| n.parse::<u32>().ok())
+                })
+                .max()
+                .unwrap_or(0)
+                + 1
+        });
+        let id = format!("terminal-{next}");
+        new_tabs.update(|list| list.push(UiTab::terminal(id.clone())));
+        new_selected.set(id);
+    });
+    let strip = strip.child(focus_control(
+        move || {
+            div()
+                .w(24.)
+                .h(24.)
+                .rounded(tok::radius::SM as f32)
+                .items_center()
+                .justify_center()
+                .hover(hover_wash)
+                .child(crate::ui::icon(crate::ui::ICON_PLUS, 12.0, tok_rgb(tok::color::FG_FAINT)))
+        },
+        new_tab_action,
+    ));
     match trailing {
         Some(view) => strip.child(div().grow()).child(view),
         None => strip,
@@ -279,7 +531,7 @@ fn placeholder(title: &str, note: &str) -> View {
     column()
         .w_full()
         .h_full()
-        .gap(8.)
+        .gap(tok::space::S4 as f32)
         .justify_center()
         .items_center()
         .child(
@@ -365,12 +617,23 @@ pub fn leaf_content(
                                     ..Default::default()
                                 },
                             );
-                            map.insert(id.clone(), created);
+                            // Design-system §1.4 terminal surface colors (CHG-033).
+                            created.set_colors(terminal_colors());
+                            // Retained for the session's lifetime: output,
+                            // title (OSC 0/2) and cwd (OSC 7) events are the
+                            // pane header's data and the smoke's evidence.
+                            let events = created.on_event(|event| {
+                                println!("TERM event {event:?}");
+                            });
+                            map.insert(id.clone(), Session { term: created, _events: events });
                         }
-                        map.get(&id).expect("just inserted").clone()
+                        map.get(&id).expect("just inserted").term.clone()
                     };
-                    term.focus();
-                    terminal(&term).w_full().grow().rounded(tok::radius::MD as f32)
+                    terminal(&term)
+                        .id(format!("term-{id}"))
+                        .w_full()
+                        .grow()
+                        .rounded(tok::radius::MD as f32)
                 }
                 TabKind::File if id == "settings" => crate::views::settings_view(
                     slots.font_size.clone(),
@@ -417,18 +680,46 @@ fn file_content(path: &str, content: Signal<String>) -> View {
     column()
         .w_full()
         .h_full()
-        .p(12.)
-        .gap(6.)
+        .p(tok::space::S5 as f32)
+        .gap(tok::space::S3 as f32)
         .child(
             row()
-                .gap(8.)
+                .gap(tok::space::S4 as f32)
                 .items_center()
                 .child(
                     text(name.clone())
                         .text_size(tok::font::UI_SIZE_SM as f32)
                         .text_color(rgb(tok_rgb(tok::color::FG_DEFAULT))),
                 )
-                .child(text(path).text_size(9.).text_color(rgb(tok_rgb(tok::color::FG_FAINT)))),
+                .child(
+                    text(path)
+                        .text_size(tok::font::UI_SIZE_XS as f32)
+                        .text_color(rgb(tok_rgb(tok::color::FG_FAINT))),
+                ),
         )
         .child(text_area(name, content).w_full().grow())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn hex(color: Color) -> String {
+        format!("#{:02x}{:02x}{:02x}", color.0, color.1, color.2)
+    }
+
+    #[test]
+    fn terminal_colors_mirror_design_tokens() {
+        let colors = terminal_colors();
+        assert_eq!(colors.foreground.map(hex).as_deref(), Some(tok::terminal::FG));
+        assert_eq!(colors.background.map(hex).as_deref(), Some(tok::terminal::BG));
+        assert_eq!(colors.cursor.map(hex).as_deref(), Some(tok::terminal::CURSOR));
+        assert_eq!(colors.cursor_text.map(hex).as_deref(), Some(tok::terminal::CURSOR_TEXT));
+        let ansi: Vec<String> =
+            colors.ansi.iter().map(|color| color.map(hex).unwrap_or_default()).collect();
+        let expected: Vec<String> = tok::terminal::ANSI.iter().map(|hex| hex.to_string()).collect();
+        assert_eq!(ansi, expected, "the 16 ANSI entries mirror terminal.ansi.*");
+        let selection = colors.selection_background.expect("selection background token");
+        assert_eq!(selection.3, 89, "selection alpha comes from the rgba token (0.35)");
+    }
 }

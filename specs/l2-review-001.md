@@ -9,6 +9,7 @@ code_targets:
   - docs/upstream/zgx-adoption.md
   - docs/reviews/m00-architecture-review.md
   - docs/roadmap/00-foundation-and-validation.md
+  - docs/reviews/prototype-visual-critique-001.md
 ---
 
 # Upstream issue record and architecture review
@@ -24,6 +25,10 @@ Record the filed upstream zgx issue for the mouse-reporting defect in the compat
 - The same review file's stale pre-CHG-012 rows are corrected: materials item 4 and open item 1 no longer say 3/4 FAIL / issue merely filed.
 - `docs/roadmap/00-foundation-and-validation.md` ticks `Architecture and migration plan reviewed`, and ticks `Dependency strategy reproducible` with its recorded condition (strategy and toolchain baseline recorded; the pin itself is a release-prep action with owner and date).
 - Actions carry owner and dates: watched terminal-IME manual run (before M01 start), DPI live-transition minimal repro filed upstream, GPU p99 follow-up with `ZGX_PROFILE=1`, CJK screenshot check added to the matrix (all during M01), dependency pin at release-prep change start.
+
+## Requirements (continued)
+
+- `docs/reviews/prototype-visual-critique-001.md` records the CHG-029 design critique: the five-lens review of prototype v3.11 against design-system, the four user rulings (glass kept per CHG-016, design-system as the authority, contrast tokens changed via CHG, product-canvas scope), the material/type/spacing/contrast rules, the per-frame prototype modification checklist, the acceptance assertions and the evidence (contrast math, DOM probes, screenshot set).
 
 ## Acceptance
 

@@ -10,10 +10,23 @@
 //! pressing connect reports the §3.8 boundary (transport belongs to
 //! kernel/RTP1) instead of fabricating a session.
 
+use std::rc::Rc;
+
 use ridge_ui::tokens as tok;
 use zgx::{compose::prelude::*, reactive::Signal};
 
-use crate::panes::{tok_rgb, tok_rgb_alpha};
+use crate::panes::{
+    active_wash, focus_ring, hover_wash, key_activate, tok_rgb, tok_rgb_alpha, tok_rgba,
+};
+
+/// Share group data color (design-system §6 / CHG-029 exception: group colors
+/// are flat data tints, not product tokens).
+const SHARE_GROUP_TINT: u32 = 0xc9a6ff;
+/// The same group's low-ratio flat background.
+const SHARE_GROUP_BG: u32 = 0x10a06aff;
+/// Slide-over glass: the panel surface at 95% so text over terminal output
+/// stays legible (design-system §1.11 glass container).
+const PANEL_GLASS_OPACITY: f32 = 0.95;
 
 /// The panel's live state, owned by the shell (signals survive renders).
 #[derive(Clone)]
@@ -55,8 +68,8 @@ fn note(content: &str) -> View {
 fn empty_row(content: &str) -> View {
     row()
         .w_full()
-        .px(11.)
-        .py(9.)
+        .px(tok::space::S5 as f32)
+        .py(tok::space::S4 as f32)
         .rounded(tok::radius::MD as f32)
         .bg(rgba(tok_rgb_alpha(tok::state::HOVER)))
         .child(
@@ -70,7 +83,7 @@ fn section(head: &str, count: &str, tint: u32) -> View {
     row()
         .w_full()
         .items_center()
-        .gap(8.)
+        .gap(tok::space::S4 as f32)
         .child(label(head))
         .child(text(count).text_size(tok::font::UI_SIZE_XS as f32).text_color(rgb(tint)))
 }
@@ -78,15 +91,24 @@ fn section(head: &str, count: &str, tint: u32) -> View {
 /// Segmented control shared by the two tabs (same family as the panel
 /// `seg` in the design system).
 fn seg_tab(title: &str, active: bool, on_click: impl Fn() + 'static) -> View {
-    div()
-        .px(11.)
-        .py(5.)
-        .rounded(tok::radius::SM as f32)
-        .bg(if active { rgba(tok_rgb_alpha(tok::state::SELECTED)) } else { rgba(0x00000000) })
-        .child(text(title).text_size(tok::font::UI_SIZE_XS as f32).text_color(rgb(tok_rgb(
-            if active { tok::color::FG_DEFAULT } else { tok::color::FG_MUTED },
-        ))))
-        .on_click(on_click)
+    let activate: Rc<dyn Fn()> = Rc::new(on_click);
+    let key = activate.clone();
+    key_activate(
+        div()
+            .px(tok::space::S5 as f32)
+            .py(tok::space::S2 as f32)
+            .rounded(tok::radius::SM as f32)
+            .bg(if active { rgba(tok_rgb_alpha(tok::state::SELECTED)) } else { rgba(0x00000000) })
+            .child(text(title).text_size(tok::font::UI_SIZE_XS as f32).text_color(rgb(tok_rgb(
+                if active { tok::color::FG_DEFAULT } else { tok::color::FG_MUTED },
+            ))))
+            .hover(hover_wash)
+            .active(active_wash)
+            .focusable(true)
+            .focus(focus_ring),
+        key,
+    )
+    .on_click(move || activate())
 }
 
 fn input(placeholder: &str, value: Signal<String>, wide: bool) -> View {
@@ -103,12 +125,12 @@ fn connect_tab(state: &RemoteState) -> View {
     let note_signal = state.connect_note.clone();
     column()
         .w_full()
-        .gap(10.)
+        .gap(tok::space::S4 as f32)
         .child(
             column()
                 .w_full()
-                .gap(9.)
-                .p(12.)
+                .gap(tok::space::S4 as f32)
+                .p(tok::space::S5 as f32)
                 .rounded(tok::radius::LG as f32)
                 .bg(rgba(tok_rgb_alpha(tok::state::HOVER)))
                 .border(1.)
@@ -134,14 +156,14 @@ fn connect_tab(state: &RemoteState) -> View {
                 .child(
                     row()
                         .w_full()
-                        .gap(7.)
+                        .gap(tok::space::S4 as f32)
                         .items_center()
                         .child(input("地址", address, true))
                         .child(input("6 位 TOTP", totp, false))
                         .child(
                             button()
                                 .h(30.)
-                                .px(13.)
+                                .px(tok::space::S5 as f32)
                                 .rounded(tok::radius::MD as f32)
                                 .bg(rgba(tok_rgb_alpha(tok::state::SELECTED)))
                                 .child(text("连接").text_size(tok::font::UI_SIZE_SM as f32))
@@ -164,7 +186,7 @@ fn connect_tab(state: &RemoteState) -> View {
                         }
                         column()
                             .w_full()
-                            .gap(3.)
+                            .gap(tok::space::S2 as f32)
                             .child(note("① 选方式：云 {device}-{username} / LAN 地址 :5001"))
                             .child(note("② 认证：云 = 账号 + 配对码；LAN = 6 位 TOTP（/verify）"))
                             .child(note("③ 连接：wss 握手 JWT(role) + capabilities，TLS 强制"))
@@ -187,14 +209,14 @@ fn connect_tab(state: &RemoteState) -> View {
         )
         .child(section("我的设备", "0", tok_rgb(tok::color::FG_FAINT)))
         .child(empty_row("暂无已接入设备 · 随 remote 增量显示（账号设备列表 / LAN 发现）"))
-        .child(section("分享给我的", "0", 0xc9a6ff))
+        .child(section("分享给我的", "0", SHARE_GROUP_TINT))
         .child(
             row()
                 .w_full()
-                .px(11.)
-                .py(9.)
+                .px(tok::space::S5 as f32)
+                .py(tok::space::S4 as f32)
                 .rounded(tok::radius::MD as f32)
-                .bg(rgba(0x10a06aff))
+                .bg(rgba(SHARE_GROUP_BG))
                 .child(
                     text("暂无分享给我的 pane / 工作区（跨用户 share）")
                         .text_size(tok::font::UI_SIZE_XS as f32)
@@ -212,11 +234,11 @@ fn accept_tab(state: &RemoteState) -> View {
     let gate_public = state.gate_public.clone();
     column()
         .w_full()
-        .gap(10.)
+        .gap(tok::space::S4 as f32)
         .child(
             column()
                 .w_full()
-                .p(12.)
+                .p(tok::space::S5 as f32)
                 .rounded(tok::radius::LG as f32)
                 .bg(rgba(tok_rgb_alpha(tok::state::HOVER)))
                 .border(1.)
@@ -236,17 +258,17 @@ fn accept_tab(state: &RemoteState) -> View {
                 .child(
                     column()
                         .w_full()
-                        .gap(6.)
-                        .py(8.)
+                        .gap(tok::space::S3 as f32)
+                        .py(tok::space::S4 as f32)
                         .child(
                             row()
                                 .w_full()
                                 .items_center()
-                                .gap(8.)
+                                .gap(tok::space::S4 as f32)
                                 .child(
                                     column()
                                         .grow()
-                                        .gap(2.)
+                                        .gap(tok::space::S1 as f32)
                                         .child(heading("局域网允许接入"))
                                         .child(note("监听 :5001 · TLS 自签 CA · mDNS 广播")),
                                 )
@@ -256,11 +278,11 @@ fn accept_tab(state: &RemoteState) -> View {
                             row()
                                 .w_full()
                                 .items_center()
-                                .gap(8.)
+                                .gap(tok::space::S4 as f32)
                                 .child(
                                     column()
                                         .grow()
-                                        .gap(2.)
+                                        .gap(tok::space::S1 as f32)
                                         .child(heading("公网允许接入"))
                                         .child(note("ridge-cloud 登录 → 信令 · E2EE 就绪")),
                                 )
@@ -277,9 +299,9 @@ fn accept_tab(state: &RemoteState) -> View {
         .child(
             row()
                 .w_full()
-                .gap(12.)
+                .gap(tok::space::S5 as f32)
                 .items_center()
-                .p(12.)
+                .p(tok::space::S5 as f32)
                 .rounded(tok::radius::LG as f32)
                 .bg(rgba(tok_rgb_alpha(tok::state::HOVER)))
                 .border(1.)
@@ -298,7 +320,7 @@ fn accept_tab(state: &RemoteState) -> View {
                 .child(
                     column()
                         .grow()
-                        .gap(4.)
+                        .gap(tok::space::S2 as f32)
                         .child(heading("扫码绑定"))
                         .child(note("扫码 → 输 6 位码 → /verify → token"))
                         .child(note("二维码与动态码随 TOTP 绑定增量生成（不伪造）")),
@@ -333,9 +355,9 @@ pub fn remote_panel(state: RemoteState) -> View {
                     .right(0.)
                     .bottom(0.)
                     .w(408.)
-                    .p(14.)
-                    .gap(10.)
-                    .bg(rgba(0x161a21f2))
+                    .p(tok::space::S5 as f32)
+                    .gap(tok::space::S4 as f32)
+                    .bg(rgba(tok_rgba(tok::color::BG_PANEL, PANEL_GLASS_OPACITY)))
                     .backdrop_blur(tok::material::BLUR_MD_PX as f32)
                     .rounded_corners(Corners {
                         top_left: tok::radius::XL as f32,
@@ -349,7 +371,7 @@ pub fn remote_panel(state: RemoteState) -> View {
                         row()
                             .w_full()
                             .items_center()
-                            .gap(10.)
+                            .gap(tok::space::S4 as f32)
                             .child(
                                 text("远程")
                                     .text_size(tok::font::UI_SIZE_LG as f32)
@@ -357,8 +379,8 @@ pub fn remote_panel(state: RemoteState) -> View {
                             )
                             .child(
                                 row()
-                                    .gap(2.)
-                                    .p(2.)
+                                    .gap(tok::space::S1 as f32)
+                                    .p(tok::space::S1 as f32)
                                     .rounded(tok::radius::MD as f32)
                                     .bg(rgba(tok_rgb_alpha(tok::state::HOVER)))
                                     .child(seg_tab("接入", !accept.with_untracked(|a| *a), {
@@ -375,21 +397,33 @@ pub fn remote_panel(state: RemoteState) -> View {
                                     })),
                             )
                             .child(div().grow())
-                            .child(
-                                div()
-                                    .w(24.)
-                                    .h(24.)
-                                    .rounded(tok::radius::SM as f32)
-                                    .items_center()
-                                    .child(
-                                        text("✕")
-                                            .text_size(11.)
-                                            .text_color(rgb(tok_rgb(tok::color::FG_MUTED))),
-                                    )
-                                    .on_click(move || {
+                            .child({
+                                let activate: Rc<dyn Fn()> = {
+                                    let close = close.clone();
+                                    Rc::new(move || {
                                         close.set(false);
-                                    }),
-                            ),
+                                    })
+                                };
+                                let key = activate.clone();
+                                key_activate(
+                                    div()
+                                        .w(24.)
+                                        .h(24.)
+                                        .rounded(tok::radius::SM as f32)
+                                        .items_center()
+                                        .hover(hover_wash)
+                                        .active(active_wash)
+                                        .focusable(true)
+                                        .focus(focus_ring)
+                                        .child(
+                                            text("✕")
+                                                .text_size(tok::font::UI_SIZE_XS as f32)
+                                                .text_color(rgb(tok_rgb(tok::color::FG_MUTED))),
+                                        ),
+                                    key,
+                                )
+                                .on_click(move || activate())
+                            }),
                     )
                     .child(switch(
                         {
@@ -415,14 +449,22 @@ pub fn remote_panel(state: RemoteState) -> View {
                             .items_center()
                             .child(note("Esc 关闭 ·不切换工作区视图"))
                             .child(div().grow())
-                            .child(
-                                text("✕")
-                                    .text_size(tok::font::UI_SIZE_XS as f32)
-                                    .text_color(rgb(tok_rgb(tok::color::FG_FAINT)))
-                                    .on_click(move || {
+                            .child({
+                                let activate: Rc<dyn Fn()> = {
+                                    let close = close.clone();
+                                    Rc::new(move || {
                                         close.set(false);
-                                    }),
-                            )
+                                    })
+                                };
+                                let key = activate.clone();
+                                key_activate(
+                                    text("✕")
+                                        .text_size(tok::font::UI_SIZE_XS as f32)
+                                        .text_color(rgb(tok_rgb(tok::color::FG_FAINT))),
+                                    key,
+                                )
+                                .on_click(move || activate())
+                            })
                     })
             }
         },

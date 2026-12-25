@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "changeId": "CHG-030",
+  "releasedOn": "2026-12-25",
+  "reason": "User explicitly requested releasing the CHG-030 lock, moving progress to CHG-029, and completing CHG-029 first.",
+  "originalLockBuildId": "BUILD-d9703855333f",
+  "originalLockArchive": ".spectree/recoveries/CHG-030-BUILD-d9703855333f.lock.json",
+  "originalApproval": {
+    "changeId": "CHG-030",
+    "specHash": "d4de34821c73f911a8b1794be8ccbf452977745d81f418755fa48871e3f8057b",
+    "approvedAt": "2026-12-25T04:33:10.128Z"
+  },
+  "worktreeBackup": "C:\\Users\\Administrator\\AppData\\Local\\Temp\\opencode\\ridge-next-spectree-20261225-152656",
+  "retainedWork": [
+    "apps/ridge-desktop/src/main.rs",
+    "apps/ridge-desktop/src/panes.rs",
+    "docs/roadmap/01-product-shell.md",
+    "scripts/windows-ridge-desktop-smoke.ps1",
+    "specs/l2-shell-009.md",
+    "specs/l2-shell-010.md",
+    "changes/CHG-030.md"
+  ],
+  "note": "CHG-030 work remains in the working tree and the change remains DRAFT. This manual release does not mark its implementation or verification as complete."
+}

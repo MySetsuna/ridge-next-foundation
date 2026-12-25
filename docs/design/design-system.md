@@ -1,6 +1,6 @@
 # Ridge Next 设计系统规范
 
-批准状态与依据：`specs/l2-product-design-001`（CHG-010；`material.*` CHG-016；视觉语言与过场 CHG-019）。批准不等于已实现；证据等级 STATIC。本文件是 token、主题与组件视觉规格的**唯一定义处**；产品行为与交互语义见 [`product-ux.md`](product-ux.md)，规范性不变量见 `specs/l2-product-design-001.md`。
+批准状态与依据：`specs/l2-product-design-001`（CHG-010；`material.*` CHG-016；视觉语言与过场 CHG-019；对比度与材质分层 CHG-029）。批准不等于已实现；证据等级 STATIC。本文件是 token、主题与组件视觉规格的**唯一定义处**；产品行为与交互语义见 [`product-ux.md`](product-ux.md)，规范性不变量见 `specs/l2-product-design-001.md`。
 
 ## 0. 原则
 
@@ -31,19 +31,24 @@
 | `color.bg.sunken` | `#0b0d11` | 内嵌区：输入框、代码块 |
 | `color.fg.default` | `#e6e9ef` | 主文本 |
 | `color.fg.muted` | `#9aa3b2` | 次级文本 |
-| `color.fg.faint` | `#6b7382` | 占位、禁用文本 |
+| `color.fg.faint` | `#838c9c` | 占位、禁用文本 |
 | `color.fg.on-accent` | `#ffffff` | accent 底上的文本 |
 | `color.border.default` | `#262b34` | 常规边框 |
 | `color.border.strong` | `#39404d` | 强调边框 |
-| `color.accent.default` | `#4f8cff` | 主色 |
-| `color.accent.hover` | `#6ba0ff` | 主色悬停 |
-| `color.accent.active` | `#3f78e8` | 主色按下 |
+| `color.accent.default` | `#4f8cff` | focus 环与链接色 |
+| `color.accent.hover` | `#6ba0ff` | focus / 链接悬停 |
+| `color.accent.active` | `#3f78e8` | focus / 链接按下 |
+| `color.accent.fill` | `#2f6ae0` | 主操作底色 |
+| `color.accent.fill-hover` | `#3a6fd8` | 主操作悬停底色 |
+| `color.accent.fill-active` | `#2b63d9` | 主操作按下底色 |
 | `color.accent.subtle` | `#16233a` | 主色的低强度底 |
 | `color.status.info.fg` / `.bg` | `#58a6ff` / `#102033` | 信息 |
 | `color.status.success.fg` / `.bg` | `#3fb950` / `#10231a` | 成功 |
 | `color.status.warning.fg` / `.bg` | `#d29922` / `#2a2110` | 警告 |
 | `color.status.danger.fg` / `.bg` | `#f85149` / `#2a1214` | 危险 / 错误 |
 | `color.overlay.scrim` | `rgba(0,0,0,0.55)` | 模态遮罩 |
+
+`color.accent.fill` / `.fill-hover` / `.fill-active` 只用于主操作底色，白字对比度分别为 **4.93 / 4.72 / 5.40:1**；`color.accent.default` 保留为 focus 环与链接色。`color.fg.faint` 对 canvas / panel / surface / sunken 的对比度为 **5.58 / 5.30 / 4.93 / 5.74:1**（CHG-029）。
 
 ### 1.3 state — 交互态叠加（rgba）
 
@@ -137,14 +142,14 @@
 
 | token | 初始值 | 用途 |
 |---|---|---|
-| `material.blur.sm` / `.md` / `.lg` | 8 / 20 / 40 px | sm：sidebar、pane 底；md：header/Dock/浮层；lg：对话框/命令面板 |
+| `material.blur.sm` / `.md` / `.lg` | 8 / 20 / 40 px | sm：菜单 / composer；md：header / 浮层；lg：对话框 / 命令面板 |
 | `material.surface.opacity` | 0.62 | chrome 玻璃底透明度 |
 | `material.terminal.opacity` | 0.92 | 终端表面深半透（**可读优先**：CJK/代码对比度） |
 | `material.tint` | `rgba(79,140,255,0.07)` | accent 透出色 |
 | `material.edge` / `material.edge-strong` | `rgba(255,255,255,0.10)` / `rgba(255,255,255,0.22)` | 液态边缘 1px 揽边；浮层叠加 inset 顶缘高光 |
 | `material.shadow` | `0 24px 70px rgba(0,0,0,0.5)` | 浮层投影 |
 
-**使用边界（定版）**：header、Dock、浮层、命令面板、composer 用玻璃（`backdrop-filter: blur() saturate(150%)` + 1px 边 + inset 高光）；**终端表面 = 深半透 .92，不做全玻璃**。玻璃出现/消失走 `motion.duration.fast/base`；`prefers-reduced-motion` 时瞬时；焦点环在玻璃面保持可见、不被 blur 吞掉。
+**使用边界（CHG-029 定版）**：玻璃只用于 header、浮层、菜单、命令面板与 composer（`backdrop-filter: blur() saturate(150%)` + 1px 边 + inset 高光）。玻璃的 edge / inset 只作用于容器表面；容器内部的行、卡片与气泡保持底色分层，**无描边、无渐变、无阴影**。浮层只使用一个 `material.shadow`。**终端表面 = 深半透 .92，不使用全玻璃，也不加 edge 或阴影**。玻璃出现/消失走 `motion.duration.fast/base`；`prefers-reduced-motion` 时瞬时；焦点环在玻璃面保持可见、不被 blur 吞掉。
 
 ## 2. 主题系统
 
@@ -217,7 +222,7 @@ M01 单密度：控件高度 `density.control.height`、列表行 `density.row.h
 2. **视图 / tabs / split（CHG-019）**：Dock 已废除（product-ux §3.2）；**tab = 悬浮圆角胶囊**（`radius.md`、上下留 margin、**无分隔线、无激活下划线**——激活态 = `state.selected` 底色胶囊；关闭钮 / 注意力点为规定状态）；tab 条高 `chrome.tab.height`（28px）；**pane header 右侧 = 活动终端标题行**（OSC 标题、无则前台进程名 · 缩略 cwd，code 族 10–11px，省略号收尾）+ **agent 运行中徽标**（绿脉冲点 + `agent` 胶囊）；**窄屏 ≤1180px 标题行只留 osc 或 cwd 其一**（有真 OSC 留 osc；无则进程名让位、cwd 顶上）；split 分隔热区 `space.3`、视觉宽 `space.1`。
 3. **终端表面 / 搜索 / 右键菜单**：表面色 `terminal.*`；pane 内搜索条用 `color.bg.sunken` + `color.border.default`；退出/错误横幅用 `color.status.*`；**右键菜单统一规格（CHG-019）**：共享 `.wsmenu` = `radius.lg` 玻璃底 + 6px 内边距，标题行 `.wt`（xs / faint / 字距 .14em），动作行 `.wi`（`radius.md` hover 底）+ 右置提示 `.d`（xs / faint），分组用**内缩 1px `.wsep` 线**（两端不碰壁，或直接用间距），危险项 `.wi.danger` = `color.status.danger`，触发方式写在容器 `title`（hover 可见、不占画面）；**通铺分割线禁用**（§0）。
 4. **通信 transcript / composer / 内联事件**（成员卡片与 Communion 共用组件，行为见 product-ux §5–§6）：消息气泡 = **无描边**、`radius.md` 圆角底色块（我方消息 = accent 低强度底，对侧 = `color.bg.surface`）；时序事件卡 = 平底圆角彩色 `radius.md`（**无左色条**，色彩只在低比例底与标签文字）；tool call 为可折叠行；审批按钮组用 `color.status.*`；composer 多行输入用 `color.bg.sunken`；送达状态行（已投递/已写入/不确定）必须与正文有视觉区分（`color.status.info` / `color.fg.muted` / `color.status.warning`）；**成员卡片**（折叠 = **单行**：头像/名字/能力档位/运行状态——档位与状态是纯文字与点、**无描边徽章**；展开 = 底色加深 + 卡内消息区有界滚动 + composer + 定位）与 **Communion 组列表/事件流双层**（组行 = **组色圆点** + 圆角底色行，选中只用 `state.selected` 底色、**无左侧亮色条**；组状态摘要用 `color.status.*`）同属本族；**组簇** = 组色圆点簇头 + 组色平染（低比例纯色、无渐变无边框）。
-5. **共享控件**：button（主=accent、次=border、危险=danger；高 `density.control.height`）、input、menu（统一规格见第 3 条）、modal（`color.overlay.scrim` + 焦点陷阱）、toast、**分段控件 seg**（三态切换 / 面板双 tab 共用：`radius.md` 容器 + `radius.sm` 内键，激活 = accent 低强度底）、**全局滚动条**（8px 细、`radius.full` thumb `rgba(255,255,255,.16)`、hover `.28`、透明轨道）、命令面板（模糊匹配高亮用 `color.accent.subtle`/`color.accent`）。
+5. **共享控件**：button（主=`color.accent.fill`、次=border、危险=danger；高 `density.control.height`）、input、menu（统一规格见第 3 条）、modal（`color.overlay.scrim` + 焦点陷阱）、toast、**分段控件 seg**（三态切换 / 面板双 tab 共用：`radius.md` 容器 + `radius.sm` 内键，激活 = accent 低强度底）、**全局滚动条**（8px 细、`radius.full` thumb `rgba(255,255,255,.16)`、hover `.28`、透明轨道）、命令面板（模糊匹配高亮用 `color.accent.subtle`/`color.accent`）。
 6. **无障碍**：所有族遵守 §6 焦点可见性；对比度约束以 `color.fg.*` 对 `color.bg.*` 的 WCAG AA 为目标写入实现验收。
 
 ## 8. 待核验假设

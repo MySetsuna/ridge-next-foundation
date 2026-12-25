@@ -148,16 +148,16 @@ pub fn files_view(
     column()
         .w_full()
         .h_full()
-        .p(12.)
-        .gap(6.)
+        .p(tok::space::S5 as f32)
+        .gap(tok::space::S3 as f32)
         .child(
-            row().gap(8.).items_center().child(small_label("FILES")).child(
+            row().gap(tok::space::S4 as f32).items_center().child(small_label("FILES")).child(
                 text(root_label)
                     .text_size(tok::font::UI_SIZE_XS as f32)
                     .text_color(rgb(fg(tok::color::FG_FAINT))),
             ),
         )
-        .child(scroll(offset).child(column().w_full().gap(1.).child(keyed(
+        .child(scroll(offset).child(column().w_full().gap(tok::space::S1 as f32).child(keyed(
             move || {
                 let set = getter_expanded.get();
                 flatten(&key_root, &set)
@@ -170,11 +170,29 @@ pub fn files_view(
                 let indent = (row_data.depth as f32) * 14. + 4.;
                 let is_dir = row_data.is_dir;
                 let toggle_path = row_data.path.clone();
-                row()
+                let activate: Rc<dyn Fn()> = {
+                    let expanded = expanded.clone();
+                    let on_open = on_open.clone();
+                    let toggle_path = toggle_path.clone();
+                    let path = path.clone();
+                    Rc::new(move || {
+                        if is_dir {
+                            expanded.update(|set| {
+                                if !set.remove(&toggle_path) {
+                                    set.insert(toggle_path.clone());
+                                }
+                            });
+                        } else {
+                            on_open(path.clone());
+                        }
+                    })
+                };
+                let key = activate.clone();
+                let row_view = row()
                     .w_full()
                     .h(24.)
-                    .px(6.)
-                    .gap(6.)
+                    .px(tok::space::S3 as f32)
+                    .gap(tok::space::S3 as f32)
                     .items_center()
                     .rounded(tok::radius::SM as f32)
                     .pl(indent + 6.)
@@ -188,23 +206,17 @@ pub fn files_view(
                         } else {
                             "·"
                         })
-                        .text_size(10.)
+                        .text_size(tok::font::UI_SIZE_XS as f32)
                         .text_color(rgb(fg(tok::color::FG_FAINT))),
                     )
                     .child(text(name).text_size(tok::font::UI_SIZE_SM as f32).text_color(rgb(fg(
                         if is_dir { tok::color::FG_DEFAULT } else { tok::color::FG_MUTED },
                     ))))
-                    .on_click(move || {
-                        if is_dir {
-                            expanded.update(|set| {
-                                if !set.remove(&toggle_path) {
-                                    set.insert(toggle_path.clone());
-                                }
-                            });
-                        } else {
-                            on_open(path.clone());
-                        }
-                    })
+                    .hover(crate::panes::hover_wash)
+                    .focusable(true)
+                    .focus(crate::panes::focus_ring)
+                    .on_click(move || activate());
+                crate::panes::key_activate(row_view, key)
             },
         ))))
 }
@@ -234,26 +246,30 @@ pub fn search_view(
     column()
         .w_full()
         .h_full()
-        .p(12.)
-        .gap(8.)
+        .p(tok::space::S5 as f32)
+        .gap(tok::space::S4 as f32)
         .child(small_label("SEARCH"))
         .child(
-            row().gap(6.).items_center().child(text_input("搜索内容…", query).h(30.).grow()).child(
-                button()
-                    .h(30.)
-                    .px(12.)
-                    .rounded(tok::radius::MD as f32)
-                    .bg(rgba(crate::panes::tok_rgb_alpha(tok::state::SELECTED)))
-                    .child(text("搜索").text_size(tok::font::UI_SIZE_SM as f32))
-                    .on_click({
-                        let run = run.clone();
-                        move || run()
-                    }),
-            ),
+            row()
+                .gap(tok::space::S3 as f32)
+                .items_center()
+                .child(text_input("搜索内容…", query).h(30.).grow())
+                .child(
+                    button()
+                        .h(30.)
+                        .px(tok::space::S5 as f32)
+                        .rounded(tok::radius::MD as f32)
+                        .bg(rgba(crate::panes::tok_rgb_alpha(tok::state::SELECTED)))
+                        .child(text("搜索").text_size(tok::font::UI_SIZE_SM as f32))
+                        .on_click({
+                            let run = run.clone();
+                            move || run()
+                        }),
+                ),
         )
         .child(
             scroll(offset)
-                .child(column().w_full().gap(2.).child(keyed(
+                .child(column().w_full().gap(tok::space::S1 as f32).child(keyed(
                     move || hits.get(),
                     move |hit: SearchHit, _cx: &mut Context| {
                         let on_open = on_open.clone();
@@ -261,9 +277,9 @@ pub fn search_view(
                         let shown = hit.path.clone();
                         row()
                             .w_full()
-                            .px(8.)
-                            .py(6.)
-                            .gap(8.)
+                            .px(tok::space::S4 as f32)
+                            .py(tok::space::S3 as f32)
+                            .gap(tok::space::S4 as f32)
                             .rounded(tok::radius::SM as f32)
                             .items_center()
                             .child(
@@ -272,7 +288,9 @@ pub fn search_view(
                                     .text_color(rgb(fg(tok::color::FG_DEFAULT))),
                             )
                             .child(
-                                text(shown).text_size(9.).text_color(rgb(fg(tok::color::FG_FAINT))),
+                                text(shown)
+                                    .text_size(tok::font::UI_SIZE_XS as f32)
+                                    .text_color(rgb(fg(tok::color::FG_FAINT))),
                             )
                             .on_click(move || on_open(path.clone()))
                     },
@@ -307,8 +325,8 @@ pub fn settings_view(
     column()
         .w_full()
         .h_full()
-        .p(24.)
-        .gap(12.)
+        .p(tok::space::S7 as f32)
+        .gap(tok::space::S5 as f32)
         .child(
             text("设置")
                 .text_size(tok::font::UI_SIZE_XL as f32)
@@ -320,8 +338,11 @@ pub fn settings_view(
                 .text_color(rgb(fg(tok::color::FG_MUTED))),
         )
         .child(setting_row("字号（8–32）", font_size))
-        .child(setting_row("scrollback（100–10000）", scrollback))
-        .child(setting_row("终端字体族（空 = 默认）", font_family))
+        // Honest labels (CHG-033): zgx's terminal API has no scrollback field
+        // yet, and the font family reaches the terminal through the theme's
+        // FONT_MONO token (CHG-040), not through TerminalOptions.
+        .child(setting_row("scrollback（100–10000）· 待 zgx 接口，当前不生效", scrollback))
+        .child(setting_row("终端字体族（空 = 默认）· 主题桥接后生效", font_family))
         .child(setting_row("默认 shell（空 = 登录 shell）", default_shell))
         .child(setting_row("默认 cwd（空 = home）", default_cwd))
 }
@@ -329,7 +350,7 @@ pub fn settings_view(
 fn setting_row(name: &str, value: Signal<String>) -> View {
     row()
         .w_full()
-        .gap(10.)
+        .gap(tok::space::S4 as f32)
         .items_center()
         .child(
             text(name)

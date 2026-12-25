@@ -20,6 +20,13 @@ Test layers: unit, component, integration, runtime, E2E, soak. CI compile is not
 
 Performance: record idle CPU/wakeups, RSS/private bytes, GPU time, damaged area, p50/p95/p99 frame interval, input-to-visible latency, terminal throughput/memory growth and startup/first useful frame. Compare identical hardware, resolution, scale, build and workload.
 
+## Local SpecTree tooling (2026-12-25)
+
+- `@mysetsuna/spectree` is pinned to `0.4.0` in `package.json` and `package-lock.json`; restore it with `npm.cmd install --ignore-scripts`.
+- Use `.\stc.cmd next`, `.\stc.cmd status`, `.\stc.cmd validate` and the other commands documented in `AGENTS.md`. The launcher runs the project-local package with the installed Node.js `v24.24.0` executable, avoiding nvm default-version changes and the PowerShell 5.1 script-policy block.
+- `opencode.json` starts the same local package over MCP stdio with workspace `cwd`. Verify both `opencode mcp list` and an actual SpecTree tool result; a cached tool schema alone is not a successful connection.
+- `stc next` is advisory and can select a pending change other than the active lock. Follow the active-lock guard in `AGENTS.md`; never treat a lock conflict as completed work.
+
 ## Recorded baseline (2026-12-23)
 
 - Host: Windows 10 Pro 22H2 (`10.0.19045`), `x86_64-pc-windows-msvc`.

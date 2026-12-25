@@ -13,7 +13,7 @@ pub mod color {
 
     pub const FG_DEFAULT: &str = "#e6e9ef";
     pub const FG_MUTED: &str = "#9aa3b2";
-    pub const FG_FAINT: &str = "#6b7382";
+    pub const FG_FAINT: &str = "#838c9c";
     pub const FG_ON_ACCENT: &str = "#ffffff";
 
     pub const BORDER_DEFAULT: &str = "#262b34";
@@ -22,6 +22,9 @@ pub mod color {
     pub const ACCENT_DEFAULT: &str = "#4f8cff";
     pub const ACCENT_HOVER: &str = "#6ba0ff";
     pub const ACCENT_ACTIVE: &str = "#3f78e8";
+    pub const ACCENT_FILL: &str = "#2f6ae0";
+    pub const ACCENT_FILL_HOVER: &str = "#3a6fd8";
+    pub const ACCENT_FILL_ACTIVE: &str = "#2b63d9";
     pub const ACCENT_SUBTLE: &str = "#16233a";
 
     pub const STATUS_INFO_FG: &str = "#58a6ff";
@@ -236,6 +239,65 @@ mod tests {
         assert!(
             material::TERMINAL_SURFACE_OPACITY > alpha,
             "readability first: terminal stays deeper than chrome glass"
+        );
+    }
+
+    fn linear_channel(value: u8) -> f64 {
+        let channel = f64::from(value) / 255.0;
+        if channel <= 0.04045 { channel / 12.92 } else { ((channel + 0.055) / 1.055).powf(2.4) }
+    }
+
+    fn relative_luminance(hex: &str) -> f64 {
+        let rgb =
+            u32::from_str_radix(hex.strip_prefix('#').expect("colors use #rrggbb notation"), 16)
+                .expect("colors contain valid hexadecimal digits");
+        let red = linear_channel(((rgb >> 16) & 0xff) as u8);
+        let green = linear_channel(((rgb >> 8) & 0xff) as u8);
+        let blue = linear_channel((rgb & 0xff) as u8);
+        0.2126 * red + 0.7152 * green + 0.0722 * blue
+    }
+
+    fn contrast_ratio(foreground: &str, background: &str) -> f64 {
+        let foreground = relative_luminance(foreground);
+        let background = relative_luminance(background);
+        let (lighter, darker) = if foreground > background {
+            (foreground, background)
+        } else {
+            (background, foreground)
+        };
+        (lighter + 0.05) / (darker + 0.05)
+    }
+
+    #[test]
+    fn semantic_colors_meet_wcag_contrast() {
+        let backgrounds = [
+            ("canvas", color::BG_CANVAS),
+            ("panel", color::BG_PANEL),
+            ("surface", color::BG_SURFACE),
+            ("sunken", color::BG_SUNKEN),
+        ];
+        for (name, background) in backgrounds {
+            let ratio = contrast_ratio(color::FG_FAINT, background);
+            assert!(ratio >= 4.5, "faint text on {name} must reach 4.5:1, got {ratio:.2}:1");
+        }
+
+        let accent_fills = [
+            ("default", color::ACCENT_FILL),
+            ("hover", color::ACCENT_FILL_HOVER),
+            ("active", color::ACCENT_FILL_ACTIVE),
+        ];
+        for (name, fill) in accent_fills {
+            let ratio = contrast_ratio(color::FG_ON_ACCENT, fill);
+            assert!(
+                ratio >= 4.5,
+                "white text on accent fill {name} must reach 4.5:1, got {ratio:.2}:1"
+            );
+        }
+
+        let focus_ratio = contrast_ratio(color::ACCENT_DEFAULT, color::BG_CANVAS);
+        assert!(
+            focus_ratio >= 3.0,
+            "accent focus/link color on canvas must reach 3:1, got {focus_ratio:.2}:1"
         );
     }
 }

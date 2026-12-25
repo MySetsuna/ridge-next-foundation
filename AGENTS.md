@@ -16,12 +16,15 @@ Read README, architecture overview, governance and active roadmap before coding.
 - Report exact commands; distinguish STATIC, UNIT, BUILD, RUNTIME, E2E, SOAK and RELEASE evidence.
 
 ## SpecTree authority
-The repository is managed by SpecTree (`stc`). `specs/` and `changes/` are the only authoritative Markdown/YAML sources; `.spectree/` holds local state, approvals, locks, discussions and evidence; generated views and migration observations are not authority.
+The repository is managed by SpecTree (`stc`). `specs/` and `changes/` are the only authoritative Markdown/YAML sources; `.spectree/` holds local state, approvals, locks, discussions and evidence; generated views and migration observations are not authority. Windows commands below use the repository-local `.\stc.cmd` launcher for pinned `@mysetsuna/spectree@0.4.0`; it does not depend on nvm's current default Node version or PowerShell's script execution policy.
 
-1. Start every step with `stc next`; use `stc status` for graph and lock state instead of relying on memory.
-2. Never hand-edit `specs/`. Agents propose changes in `.spectree/proposals/`; only `stc apply <CHG> --confirm` writes specs.
-3. Code changes must stay within the active lock's `allowedPaths`; `stc verify` rejects unauthorized diffs.
-4. Finish every round with `stc complete`; otherwise the next `stc lock` is blocked.
+1. Start every step with `.\stc.cmd next`; use `.\stc.cmd status` for graph and lock state instead of relying on memory.
+2. Never hand-edit `specs/`. Agents propose changes in `.spectree/proposals/`; only `.\stc.cmd apply <CHG> --confirm` writes specs.
+3. Code changes must stay within the active lock's `allowedPaths`; `.\stc.cmd verify` rejects unauthorized diffs.
+4. Finish every round with `.\stc.cmd complete`; otherwise the next `.\stc.cmd lock` is blocked.
 5. Removed modules, nodes and docs are archived, never deleted.
 6. Commit `specs/`, `changes/`, `.spectree/config.json`, approvals and lock state; never commit tokens, cookies, keys or private keys.
-7. Run `stc validate`, `stc audit`, and `stc verify <CHG> --run-tests` (workspace test command: `cargo test --workspace`) before claiming verification.
+7. Run `.\stc.cmd validate`, `.\stc.cmd audit`, and `.\stc.cmd verify <CHG> --run-tests` (workspace test command: `cargo test --workspace`) before claiming verification.
+8. Compare `.\stc.cmd next` with the actual active lock. If `next` names another CHG while a lock is active, report the conflict and do not apply, approve, lock or complete that other change automatically; proceed only under the user's current explicit instruction and the correct lock.
+9. Report tool startup errors, failed calls and missing evidence explicitly. A cached tool list, target design or historical completion note never proves an operation or test actually happened.
+10. Manual lock recovery requires explicit current user authorization and an archived copy. Never represent a manually released lock or its implementation as completed.

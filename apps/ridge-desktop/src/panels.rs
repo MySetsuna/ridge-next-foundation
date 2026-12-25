@@ -13,10 +13,12 @@
 //! call the same functions, so the two presentations can never drift apart.
 
 use ridge_core::layout::HistoryMode;
+use std::rc::Rc;
+
 use ridge_ui::tokens as tok;
 use zgx::{compose::prelude::*, reactive::Signal};
 
-use crate::panes::{tok_rgb, tok_rgb_alpha};
+use crate::panes::{active_wash, focus_ring, hover_wash, key_activate, tok_rgb, tok_rgb_alpha};
 
 fn label(content: &str) -> View {
     text(content)
@@ -28,14 +30,15 @@ fn label(content: &str) -> View {
 fn empty_row(content: &str) -> View {
     row()
         .w_full()
-        .px(11.)
-        .py(9.)
+        .px(tok::space::S5 as f32)
+        .py(tok::space::S4 as f32)
         .rounded(tok::radius::MD as f32)
         .bg(rgba(tok_rgb_alpha(tok::state::HOVER)))
         .child(
             text(content)
                 .text_size(tok::font::UI_SIZE_XS as f32)
-                .text_color(rgb(tok_rgb(tok::color::FG_FAINT))),
+                .text_color(rgb(tok_rgb(tok::color::FG_FAINT)))
+                .truncate(),
         )
 }
 
@@ -43,15 +46,24 @@ fn empty_row(content: &str) -> View {
 /// caller rebuilds on the backing signal's change (switch key), so `active`
 /// is evaluated per build.
 fn seg(title: &str, active: bool, on_click: impl Fn() + 'static) -> View {
-    div()
-        .px(10.)
-        .py(4.)
-        .rounded(tok::radius::SM as f32)
-        .bg(if active { rgba(tok_rgb_alpha(tok::state::SELECTED)) } else { rgba(0x00000000) })
-        .child(text(title).text_size(tok::font::UI_SIZE_XS as f32).text_color(rgb(tok_rgb(
-            if active { tok::color::FG_DEFAULT } else { tok::color::FG_MUTED },
-        ))))
-        .on_click(on_click)
+    let activate: Rc<dyn Fn()> = Rc::new(on_click);
+    let key = activate.clone();
+    key_activate(
+        div()
+            .px(tok::space::S4 as f32)
+            .py(tok::space::S2 as f32)
+            .rounded(tok::radius::SM as f32)
+            .bg(if active { rgba(tok_rgb_alpha(tok::state::SELECTED)) } else { rgba(0x00000000) })
+            .child(text(title).text_size(tok::font::UI_SIZE_XS as f32).text_color(rgb(tok_rgb(
+                if active { tok::color::FG_DEFAULT } else { tok::color::FG_MUTED },
+            ))))
+            .hover(hover_wash)
+            .active(active_wash)
+            .focusable(true)
+            .focus(focus_ring),
+        key,
+    )
+    .on_click(move || activate())
 }
 
 /// The roster page (§7.4 成员页): group clusters with the group-color dot
@@ -60,7 +72,7 @@ fn seg(title: &str, active: bool, on_click: impl Fn() + 'static) -> View {
 pub fn commune_member_page() -> View {
     column()
         .w_full()
-        .gap(9.)
+        .gap(tok::space::S4 as f32)
         .child(label("名单 · 按组分簇"))
         .child(empty_row("暂无 agent 会话 · registry 随 E 系列接入（§7.1）"))
         .child(label("编组区"))
@@ -87,12 +99,12 @@ pub fn commune_history_page(history_mode: Signal<HistoryMode>) -> View {
                 let current = history_mode.clone();
                 column()
                     .w_full()
-                    .gap(9.)
+                    .gap(tok::space::S4 as f32)
                     .child(
                         row()
                             .w_full()
                             .items_center()
-                            .gap(6.)
+                            .gap(tok::space::S3 as f32)
                             .child(label("历史"))
                             .child(div().grow())
                             .child(seg(
@@ -145,13 +157,13 @@ pub fn commune_panel_view(member_tab: Signal<bool>, history_mode: Signal<History
                 column()
                     .w_full()
                     .h_full()
-                    .p(14.)
-                    .gap(10.)
+                    .p(tok::space::S5 as f32)
+                    .gap(tok::space::S4 as f32)
                     .child(label("COMMUNE · 公社"))
                     .child(
                         row()
-                            .gap(6.)
-                            .p(2.)
+                            .gap(tok::space::S3 as f32)
+                            .p(tok::space::S1 as f32)
                             .rounded(tok::radius::MD as f32)
                             .bg(rgba(tok_rgb_alpha(tok::state::HOVER)))
                             .child(seg("成员", showing.with_untracked(|m| *m), move || {
@@ -183,8 +195,8 @@ pub fn communion_panel_view() -> View {
     column()
         .w_full()
         .h_full()
-        .p(14.)
-        .gap(10.)
+        .p(tok::space::S5 as f32)
+        .gap(tok::space::S4 as f32)
         .child(label("COMMUNION · 协作"))
         .child(label("层1 · 组列表"))
         .child(empty_row("尚无组会话 · 向组下发后出现（§6 时序①）"))
@@ -193,6 +205,7 @@ pub fn communion_panel_view() -> View {
         .child(
             text("下发 ≠ 编排 · lead 离线禁用不静默改投（不变量 9）")
                 .text_size(tok::font::UI_SIZE_XS as f32)
-                .text_color(rgb(tok_rgb(tok::color::FG_FAINT))),
+                .text_color(rgb(tok_rgb(tok::color::FG_FAINT)))
+                .truncate(),
         )
 }
