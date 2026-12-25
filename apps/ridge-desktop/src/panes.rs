@@ -7,7 +7,12 @@
 //! dividers, selected = background pill); drag reorder reuses the spike-proven
 //! `on_drag` / `on_drop` payload pattern.
 
-use std::{cell::RefCell, collections::HashMap, rc::Rc};
+use std::{
+    cell::RefCell,
+    collections::{HashMap, HashSet},
+    path::PathBuf,
+    rc::Rc,
+};
 
 use ridge_core::layout::TabKind;
 use ridge_ui::tokens as tok;
@@ -50,6 +55,11 @@ pub fn label_for(tab: &UiTab) -> String {
         },
         (TabKind::File, "settings") => "设置".to_string(),
         (TabKind::File, "files") => "Files".to_string(),
+        (TabKind::File, "search") => "搜索".to_string(),
+        (TabKind::File, id) => std::path::Path::new(id)
+            .file_name()
+            .map(|name| name.to_string_lossy().to_string())
+            .unwrap_or_else(|| id.to_string()),
         (_, id) => id.to_string(),
     }
 }
@@ -214,76 +224,72 @@ fn placeholder(title: &str, note: &str) -> View {
         )
 }
 
-fn settings_view() -> View {
-    column()
-        .w_full()
-        .h_full()
-        .p(24.)
-        .gap(14.)
-        .child(
-            text("设置")
-                .text_size(tok::font::UI_SIZE_XL as f32)
-                .text_color(rgb(tok_rgb(tok::color::FG_DEFAULT))),
-        )
-        .child(
-            text("视图 · 命令面板 Ctrl+Shift+P 亦可打开（设置=视图，IA v3）")
-                .text_size(tok::font::UI_SIZE_XS as f32)
-                .text_color(rgb(tok_rgb(tok::color::FG_MUTED))),
-        )
-        .child(setting_row("字号", "8–32 · Ctrl+= / Ctrl+- / Ctrl+0"))
-        .child(setting_row("scrollback", "100–10000 · 默认 2000"))
-        .child(setting_row("终端字体族", "font.code.family"))
-        .child(setting_row("默认 shell / cwd", "每 pane 可切换"))
+/// Everything `leaf_content` needs beyond the tab signals: view state that
+/// lives in the shell (created once, cloned per render).
+#[derive(Clone)]
+pub struct ViewSlots {
+    pub root: PathBuf,
+    pub expanded: Signal<HashSet<String>>,
+    pub files_offset: Signal<f32>,
+    pub search_offset: Signal<f32>,
+    pub search_query: Signal<String>,
+    pub search_hits: Signal<Vec<crate::views::SearchHit>>,
+    pub search_submitted: Signal<String>,
+    pub contents: Rc<RefCell<HashMap<String, Signal<String>>>>,
+    pub on_open: Rc<dyn Fn(String)>,
+    pub font_size: Signal<String>,
+    pub scrollback: Signal<String>,
+    pub font_family: Signal<String>,
+    pub default_shell: Signal<String>,
+    pub default_cwd: Signal<String>,
 }
 
-fn setting_row(label: &str, value: &str) -> View {
-    row()
-        .w_full()
-        .h(38.)
-        .px(14.)
-        .rounded(tok::radius::MD as f32)
-        .bg(rgba(tok_rgb_alpha(tok::state::SELECTED)))
-        .items_center()
-        .child(
-            text(label)
-                .text_size(tok::font::UI_SIZE_SM as f32)
-                .text_color(rgb(tok_rgb(tok::color::FG_DEFAULT))),
-        )
-        .child(
-            text(value)
-                .text_size(tok::font::UI_SIZE_XS as f32)
-                .text_color(rgb(tok_rgb(tok::color::FG_MUTED))),
-        )
-}
-
-fn files_view() -> View {
-    column().w_full().h_full().p(16.).gap(8.).child(
-        text("Files 视图 · M01 后续增量")
-            .text_size(tok::font::UI_SIZE_SM as f32)
-            .text_color(rgb(tok_rgb(tok::color::FG_MUTED))),
-    )
-}
-
-/// The active tab's content: a real PTY for terminal tabs, placeholders for
-/// the view kinds. A terminal session is created on first show and lives in
-/// `terminals` until its tab closes (drop = kill).
+/// The active tab's content: a real PTY for terminal tabs, the IA v3 tool
+/// views (files / search / settings), file contents and honest placeholders.
+/// A terminal session is created on first show — honoring the persisted font
+/// size and default shell (§4.3) — and lives in `terminals` until its tab
+/// closes (drop = kill, §3.3).
 pub fn leaf_content(
     tabs: Signal<Vec<UiTab>>,
     selected: Signal<String>,
     terminals: Terminals,
+    slots: ViewSlots,
 ) -> View {
     switch(
         move || selected.get(),
         move |id: String, cx: &mut Context| {
+            if id.is_empty() {
+                return placeholder("空 pane", "命令面板：新建终端 / 打开 Files 视图");
+            }
             let kind = tabs
                 .with_untracked(|list| list.iter().find(|tab| tab.id == id).map(|tab| tab.kind))
                 .unwrap_or(TabKind::Terminal);
             match kind {
                 TabKind::Terminal => {
+                    let font_size = slots
+                        .font_size
+                        .with_untracked(|value| value.parse::<f32>().ok())
+                        .map(|size| size.clamp(8., 32.));
+                    let command = slots.default_shell.with_untracked(|value| {
+                        let text = value.trim();
+                        if text.is_empty() { None } else { Some(text.to_string()) }
+                    });
+                    let working_directory = slots.default_cwd.with_untracked(|value| {
+                        let text = value.trim();
+                        if text.is_empty() { None } else { Some(PathBuf::from(text)) }
+                    });
                     let term = {
                         let mut map = terminals.borrow_mut();
                         if !map.contains_key(&id) {
-                            let created = Terminal::new(&cx.runtime(), TerminalOptions::default());
+                            let created = Terminal::new(
+                                &cx.runtime(),
+                                TerminalOptions {
+                                    command,
+                                    working_directory,
+                                    font_size,
+                                    ..Default::default()
+                                },
+                            );
                             map.insert(id.clone(), created);
                         }
                         map.get(&id).expect("just inserted").clone()
@@ -291,11 +297,60 @@ pub fn leaf_content(
                     term.focus();
                     terminal(&term).w_full().grow().rounded(tok::radius::MD as f32)
                 }
-                TabKind::File if id == "settings" => settings_view(),
-                TabKind::File => files_view(),
+                TabKind::File if id == "settings" => crate::views::settings_view(
+                    slots.font_size.clone(),
+                    slots.scrollback.clone(),
+                    slots.font_family.clone(),
+                    slots.default_shell.clone(),
+                    slots.default_cwd.clone(),
+                ),
+                TabKind::File if id == "files" => crate::views::files_view(
+                    slots.root.clone(),
+                    slots.expanded.clone(),
+                    slots.files_offset.clone(),
+                    slots.on_open.clone(),
+                ),
+                TabKind::File if id == "search" => crate::views::search_view(
+                    slots.root.clone(),
+                    slots.search_offset.clone(),
+                    slots.search_query.clone(),
+                    slots.search_hits.clone(),
+                    slots.search_submitted.clone(),
+                    slots.on_open.clone(),
+                ),
+                TabKind::File => match slots.contents.borrow().get(&id).cloned() {
+                    Some(content) => file_content(&id, content),
+                    None => placeholder("文件不可用", "已从磁盘消失或从未读取（§4.4 诚实缺失）"),
+                },
                 TabKind::Chat => placeholder("成员聊天", "M03 · 嵌入 Commune 成员卡片（§5）"),
                 TabKind::Communion => placeholder("Communion", "M03 · 组事件流（§6）"),
             }
         },
     )
+}
+
+/// A file's contents on a multiline surface. Edits are session drafts
+/// (§2.1: drafts are session-scoped); write-back is a later increment.
+fn file_content(path: &str, content: Signal<String>) -> View {
+    let name = std::path::Path::new(path)
+        .file_name()
+        .map(|file| file.to_string_lossy().to_string())
+        .unwrap_or_else(|| path.to_string());
+    column()
+        .w_full()
+        .h_full()
+        .p(12.)
+        .gap(6.)
+        .child(
+            row()
+                .gap(8.)
+                .items_center()
+                .child(
+                    text(name.clone())
+                        .text_size(tok::font::UI_SIZE_SM as f32)
+                        .text_color(rgb(tok_rgb(tok::color::FG_DEFAULT))),
+                )
+                .child(text(path).text_size(9.).text_color(rgb(tok_rgb(tok::color::FG_FAINT)))),
+        )
+        .child(text_area(name, content).w_full().grow())
 }

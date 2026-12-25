@@ -1,23 +1,20 @@
 {
   "version": 1,
-  "changeId": "CHG-021",
-  "specHash": "29aff834c4a53ae9b7359c68ec52fe7ec9ff3dcc058432385938e021bd11b347",
+  "changeId": "CHG-022",
+  "specHash": "0ff242d982dca77af052c7030309701453140da2883cbb7f7f919d771b9c65de",
   "units": [
     {
-      "id": "L2-SHELL-003",
+      "id": "L2-SHELL-004",
       "level": "L2",
-      "nodeHash": "cf4352974e05f73ff4c99f96c4fad29e8d315f34fce788a0b887959eb2cd95b3",
+      "nodeHash": "24f87cb74f6553faedb811ef866cbd7f67bd28441193317600044f6bb21fdd19",
       "codeTargets": [
         "Cargo.lock",
-        "crates/ridge-ui/src/tokens.rs",
         "crates/ridge-core/src/lib.rs",
-        "crates/ridge-core/src/workspace.rs",
-        "apps/ridge-desktop/Cargo.toml",
+        "crates/ridge-core/src/settings.rs",
         "apps/ridge-desktop/src/main.rs",
-        "apps/ridge-desktop/src/chrome.rs",
         "apps/ridge-desktop/src/panes.rs",
-        "docs/roadmap/01-product-shell.md",
-        "docs/design/design-system.md"
+        "apps/ridge-desktop/src/views.rs",
+        "docs/roadmap/01-product-shell.md"
       ],
       "testTargets": [],
       "status": "DRAFT"
@@ -25,14 +22,11 @@
   ],
   "allowedPaths": [
     "Cargo.lock",
-    "apps/ridge-desktop/Cargo.toml",
-    "apps/ridge-desktop/src/chrome.rs",
     "apps/ridge-desktop/src/main.rs",
     "apps/ridge-desktop/src/panes.rs",
+    "apps/ridge-desktop/src/views.rs",
     "crates/ridge-core/src/lib.rs",
-    "crates/ridge-core/src/workspace.rs",
-    "crates/ridge-ui/src/tokens.rs",
-    "docs/design/design-system.md",
+    "crates/ridge-core/src/settings.rs",
     "docs/roadmap/01-product-shell.md"
   ],
   "testCommand": [
@@ -49,8 +43,9 @@
     "apps/ridge-compat-probe/src/main.rs": "bb350d9500067fa4a77a2435cbe72790f20dbf6c08cc8bfedb7a5618793e8900",
     "apps/ridge-desktop/Cargo.toml": "cd82e8fa59e2952f54fb5e13da95331b7b9b4c10ad80aa9299183f84b54a8d77",
     "apps/ridge-desktop/src/chrome.rs": "281d547efbd551d79eb6c274913e421e173fb1624ce4ad5e2ec07fa65a6e96b4",
-    "apps/ridge-desktop/src/main.rs": "9ad7881da01e67302bb6cf7ab779862edde98f1b4baeb5c01964a00bfedda01c",
-    "apps/ridge-desktop/src/panes.rs": "403c2bdeba202258f5cfdb2cc2907e32f3e5880fa1e7355dba4302bd14e35d97",
+    "apps/ridge-desktop/src/main.rs": "46d963d9708016fe815f72fb182120d699c0d0f589c65fba7d18d1f4787a6ebc",
+    "apps/ridge-desktop/src/panes.rs": "be77f1ac47bb8e1d403263d84303f2e03729449496935c52e1844e3876eba80d",
+    "apps/ridge-desktop/src/views.rs": "3c65c6a4721fd97eb8581febb1070da1ec900f3ac08871e7580bbc334c15fdee",
     "apps/ridge-terminal-spike/Cargo.toml": "0720dea5afd43183e0f05022e8e6c1f9d7cb73d10cf0537e9ace7c725f62d009",
     "apps/ridge-terminal-spike/src/main.rs": "e6ca080b5392029fbf5d8d425b38d94af1b8a1aa5011bb76a9bb91376bcaa558",
     "apps/ridge-terminal-spike/tests/vt_corpus.rs": "887ac9386eea5c49a15459601bf948dc7a67b2270c91b29cfafdb9e5129afdd5",
@@ -79,13 +74,15 @@
     "changes/CHG-018.md": "7eed715d3e16abab0bac1ada0956bdc7c77f9d5f85a014eb1bf488dec8735c53",
     "changes/CHG-019.md": "6e02570a0bcd53c596e4369d1e02bc35bd325db0a7ab38c59afefdc385ee31d0",
     "changes/CHG-020.md": "88efb7c932ce3ae9178ae7b43ae492e9959420a6adac8f29d548b1c95b612bb1",
-    "changes/CHG-021.md": "14b1dab9148553287af57176225e89e27eb491785d00d7d9f000683589e6c230",
+    "changes/CHG-021.md": "dbfd5ddcfdc96bed056427e8559324425d6c4c9b7fbe8dff2e64d37fa951aaa6",
+    "changes/CHG-022.md": "736a4f4538638dc5fcfae939e7813b964ee8483b207f99d0243e42d304418d98",
     "crates/ridge-core/Cargo.toml": "d59864971469015b41baa35df7fa1e5dfe3cdc33cc8ae84a63c4d2c04ea3c5e6",
     "crates/ridge-core/src/commune.rs": "30ffabaab971f8ac3206d2bb7d3ce1666c01d7ff352968f34c23a4c567728d48",
     "crates/ridge-core/src/events.rs": "59ef80d9276504e1e659a89687aabfb1b6823f4af031fb04747bca2e35d0a195",
     "crates/ridge-core/src/identity.rs": "4e200051b3f2444c76f7bd83fd9cbff8946d2ddd59dc56d9d47452662ef1b461",
     "crates/ridge-core/src/layout.rs": "cc6f8aede1243a43cc9e1304c0c948ef2e6ac26de3df7185ef7ac9850150dece",
-    "crates/ridge-core/src/lib.rs": "1ed6729526bc3aa913dacfd969f55ce450b3bc0a73987c97f2abbc004083e432",
+    "crates/ridge-core/src/lib.rs": "e6f2491acd825b6adf3859b5f8100854df1abb7f3726d5e56106afdab51ff108",
+    "crates/ridge-core/src/settings.rs": "62f5436a61b2557f3ac7bd01e1ec7db418ad61c6c9ba4b6b268fff5327b7056c",
     "crates/ridge-core/src/workspace.rs": "a6556abe4e0e795c985bf364d7ff2841d8a502a8fbb1238cdbc8922d216adb1e",
     "crates/ridge-terminal-model/Cargo.toml": "6b994c49a80ddd3b8e174f3f27d11c0dddfa2451cd6a10c11998e7e839517d0d",
     "crates/ridge-terminal-model/src/lib.rs": "0c319258ee6c04e931d8bf504e89097bd194d35f1343fd5d973b156cc67a854f",
@@ -110,7 +107,7 @@
     "docs/governance/README.md": "0e59803a7871a8bade3dbe24c27b187bb237003e92a2bacbd0923d2f0d94b0ec",
     "docs/reviews/m00-architecture-review.md": "1bb6067dd73620ec5ce10939198f2af3f95f1fc7f4ccd018edc86b908d5ab11d",
     "docs/roadmap/00-foundation-and-validation.md": "5f1a6592903f57a5b3bbb11eee884b1b75014a6544413d0921b823fbef6ad14d",
-    "docs/roadmap/01-product-shell.md": "758feb4e206412d5dbc427606061992f8a1505a0d3060fce04614875bd43a388",
+    "docs/roadmap/01-product-shell.md": "79c30a7f29fc1d47d690ecc1179f70cd93fbd43f15aa3962101534bc6f850432",
     "docs/roadmap/02-terminal.md": "ffab6237b731d630d81f98c9e208a4ef1d389e465bcb5a07e80698d3e948baf7",
     "docs/roadmap/03-communication.md": "2dbd0cc624e9e6043561cc5960b10acdb6a975d01132b0b67a29877eb6e9bc87",
     "docs/terminal/capability-matrix.md": "16706e1fe8988ef7a63f4d714a16c667f2173ca9677efec8089e66f84d63c370",
@@ -137,10 +134,11 @@
     "specs/l2-shell-001.md": "b6c16078dc8cb669e69b7455048d00a75f40acab10b41c5ade656808cc10a91e",
     "specs/l2-shell-002.md": "ae287995d0861ed0202360f0c9766022e5b65f7e2e58b67f95530bee2eba3edc",
     "specs/l2-shell-003.md": "64e68ddd7ad150fbcad91352443ddb1f295ca95ae370a731fcccc01bad1f8286",
+    "specs/l2-shell-004.md": "2b4693fff42ddd19292ecfa3637a56aa4dc55c268bf1c7cc1612a9ba5f0ca4a6",
     "specs/l2-terminal-spike-001.md": "863b4b4488588db9b44b3f3a8af7a00fca75d8a92c8546bd5ad3b94979282779",
     "specs/l2-zgx-compat-001.md": "ef6e102075f218f903897af2519528b0556a85a34a08a642ac5a5f9d33daef8a",
     "specs/project.md": "f3552fd03e092f4e41c2c7c89cd1b9daf79468283df043a51ea06123eed022f5"
   },
-  "buildId": "BUILD-2413c0ca1616",
-  "manifestHash": "2413c0ca16166eeca95090f9151094dfca2635477cca56451579ad601023c851"
+  "buildId": "BUILD-3d016745f156",
+  "manifestHash": "3d016745f156b313de5b097797d9d6b0a9fa1f853e327bc26e3d0f6131822096"
 }

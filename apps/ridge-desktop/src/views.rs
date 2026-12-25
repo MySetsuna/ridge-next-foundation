@@ -1,0 +1,388 @@
+//! The IA v3 tool views (`product-ux.md` §2.3/§3.2/§4.3, settled CHG-022):
+//! Files browses the real directory tree, Search runs a real content search,
+//! Settings binds the persisted store. All data is local and truthful —
+//! missing files and empty results are honest states, never fabrications
+//! (invariants 3/7).
+
+use std::{
+    collections::HashSet,
+    path::{Path, PathBuf},
+    rc::Rc,
+};
+
+use ridge_ui::tokens as tok;
+use zgx::{compose::prelude::*, reactive::Signal};
+
+/// Directories skipped by both the tree walk and the search.
+fn is_skipped(name: &str) -> bool {
+    name.starts_with('.') || name == "target"
+}
+
+/// One visible row of the flattened Files tree (a `keyed` key: Hash + Eq).
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct TreeRow {
+    pub depth: usize,
+    pub path: String,
+    pub is_dir: bool,
+    pub name: String,
+}
+
+/// Depth-first flatten of `root`'s visible rows: directories first (sorted),
+/// recursing only into expanded ones. Pure — unit-tested against a fixture.
+pub fn flatten(root: &Path, expanded: &HashSet<String>) -> Vec<TreeRow> {
+    let mut rows = Vec::new();
+    walk(root, 0, expanded, &mut rows);
+    rows
+}
+
+fn walk(dir: &Path, depth: usize, expanded: &HashSet<String>, rows: &mut Vec<TreeRow>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let mut entries: Vec<_> = entries.flatten().collect();
+    entries.sort_by_key(|entry| {
+        let is_dir = entry.file_type().map(|t| t.is_dir()).unwrap_or(false);
+        (!is_dir, entry.file_name().to_string_lossy().to_lowercase())
+    });
+    for entry in entries {
+        let name = entry.file_name().to_string_lossy().to_string();
+        if is_skipped(&name) {
+            continue;
+        }
+        let path = entry.path();
+        let is_dir = entry.file_type().map(|t| t.is_dir()).unwrap_or(false);
+        let key = path.to_string_lossy().to_string();
+        rows.push(TreeRow { depth, path: key.clone(), is_dir, name });
+        if is_dir && expanded.contains(&key) {
+            walk(&path, depth + 1, expanded, rows);
+        }
+    }
+}
+
+/// One search hit (path + 1-based line number + the line itself); a `keyed`
+/// key so rows react to new results.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct SearchHit {
+    pub path: String,
+    pub line_no: usize,
+    pub line: String,
+}
+
+/// Substring search over the visible tree; skips binary-looking files and
+/// caps both per-file size and total hits so a walk can never storm.
+pub fn search(root: &Path, query: &str, cap: usize) -> Vec<SearchHit> {
+    if query.trim().is_empty() {
+        return Vec::new();
+    }
+    let query = query.to_lowercase();
+    let mut hits = Vec::new();
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        if hits.len() >= cap {
+            break;
+        }
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        let mut subdirs = Vec::new();
+        let mut files: Vec<_> = entries.flatten().collect();
+        files.sort_by_key(|entry| entry.file_name().to_string_lossy().to_lowercase());
+        for entry in files {
+            let name = entry.file_name().to_string_lossy().to_string();
+            if is_skipped(&name) {
+                continue;
+            }
+            let path = entry.path();
+            if entry.file_type().map(|t| t.is_dir()).unwrap_or(false) {
+                subdirs.push(path);
+                continue;
+            }
+            if hits.len() >= cap {
+                break;
+            }
+            let Ok(bytes) = std::fs::read(&path) else { continue };
+            if bytes.len() > 512 * 1024 || bytes.contains(&0) {
+                continue;
+            }
+            let Ok(text) = String::from_utf8(bytes) else { continue };
+            for (index, line) in text.lines().enumerate() {
+                if line.to_lowercase().contains(&query) {
+                    hits.push(SearchHit {
+                        path: path.to_string_lossy().to_string(),
+                        line_no: index + 1,
+                        line: line.chars().take(200).collect(),
+                    });
+                    if hits.len() >= cap {
+                        break;
+                    }
+                }
+            }
+        }
+        subdirs.reverse();
+        stack.extend(subdirs);
+    }
+    hits
+}
+
+fn small_label(content: &str) -> View {
+    text(content)
+        .text_size(tok::font::UI_SIZE_XS as f32)
+        .letter_spacing(1.4)
+        .text_color(rgb(crate::panes::tok_rgb(tok::color::FG_MUTED)))
+}
+
+fn fg(kind: &str) -> u32 {
+    crate::panes::tok_rgb(kind)
+}
+
+/// The Files view: a real tree; directories toggle, files open (§2.3).
+pub fn files_view(
+    root: PathBuf,
+    expanded: Signal<HashSet<String>>,
+    offset: Signal<f32>,
+    on_open: Rc<dyn Fn(String)>,
+) -> View {
+    let root_label = root.to_string_lossy().to_string();
+    let key_root = root.clone();
+    let getter_expanded = expanded.clone();
+    column()
+        .w_full()
+        .h_full()
+        .p(12.)
+        .gap(6.)
+        .child(
+            row().gap(8.).items_center().child(small_label("FILES")).child(
+                text(root_label)
+                    .text_size(tok::font::UI_SIZE_XS as f32)
+                    .text_color(rgb(fg(tok::color::FG_FAINT))),
+            ),
+        )
+        .child(scroll(offset).child(column().w_full().gap(1.).child(keyed(
+            move || {
+                let set = getter_expanded.get();
+                flatten(&key_root, &set)
+            },
+            move |row_data: TreeRow, _cx: &mut Context| {
+                let expanded = expanded.clone();
+                let on_open = on_open.clone();
+                let path = row_data.path.clone();
+                let name = row_data.name.clone();
+                let indent = (row_data.depth as f32) * 14. + 4.;
+                let is_dir = row_data.is_dir;
+                let toggle_path = row_data.path.clone();
+                row()
+                    .w_full()
+                    .h(24.)
+                    .px(6.)
+                    .gap(6.)
+                    .items_center()
+                    .rounded(tok::radius::SM as f32)
+                    .pl(indent + 6.)
+                    .child(
+                        text(if is_dir {
+                            if expanded.with_untracked(|set| set.contains(&toggle_path)) {
+                                "▾"
+                            } else {
+                                "▸"
+                            }
+                        } else {
+                            "·"
+                        })
+                        .text_size(10.)
+                        .text_color(rgb(fg(tok::color::FG_FAINT))),
+                    )
+                    .child(text(name).text_size(tok::font::UI_SIZE_SM as f32).text_color(rgb(fg(
+                        if is_dir { tok::color::FG_DEFAULT } else { tok::color::FG_MUTED },
+                    ))))
+                    .on_click(move || {
+                        if is_dir {
+                            expanded.update(|set| {
+                                if !set.remove(&toggle_path) {
+                                    set.insert(toggle_path.clone());
+                                }
+                            });
+                        } else {
+                            on_open(path.clone());
+                        }
+                    })
+            },
+        ))))
+}
+
+/// The Search view: honest empty / no-results states; hits open files (§3.2).
+/// The query/hits/submitted signals live in the shell so state survives
+/// switching away and back.
+pub fn search_view(
+    root: PathBuf,
+    offset: Signal<f32>,
+    query: Signal<String>,
+    hits: Signal<Vec<SearchHit>>,
+    submitted: Signal<String>,
+    on_open: Rc<dyn Fn(String)>,
+) -> View {
+    let root_for_run = root.clone();
+    let run_query = query.clone();
+    let run_hits = hits.clone();
+    let run_submitted = submitted.clone();
+    let run = move || {
+        let text = run_query.with_untracked(|q| q.clone());
+        let results = search(&root_for_run, &text, 500);
+        run_submitted.set(text);
+        run_hits.set(results);
+    };
+    let status_hits = hits.clone();
+    column()
+        .w_full()
+        .h_full()
+        .p(12.)
+        .gap(8.)
+        .child(small_label("SEARCH"))
+        .child(
+            row().gap(6.).items_center().child(text_input("搜索内容…", query).h(30.).grow()).child(
+                button()
+                    .h(30.)
+                    .px(12.)
+                    .rounded(tok::radius::MD as f32)
+                    .bg(rgba(crate::panes::tok_rgb_alpha(tok::state::SELECTED)))
+                    .child(text("搜索").text_size(tok::font::UI_SIZE_SM as f32))
+                    .on_click({
+                        let run = run.clone();
+                        move || run()
+                    }),
+            ),
+        )
+        .child(
+            scroll(offset)
+                .child(column().w_full().gap(2.).child(keyed(
+                    move || hits.get(),
+                    move |hit: SearchHit, _cx: &mut Context| {
+                        let on_open = on_open.clone();
+                        let path = hit.path.clone();
+                        let shown = hit.path.clone();
+                        row()
+                            .w_full()
+                            .px(8.)
+                            .py(6.)
+                            .gap(8.)
+                            .rounded(tok::radius::SM as f32)
+                            .items_center()
+                            .child(
+                                text(format!("{}:{}", hit.line_no, hit.line))
+                                    .text_size(tok::font::UI_SIZE_XS as f32)
+                                    .text_color(rgb(fg(tok::color::FG_DEFAULT))),
+                            )
+                            .child(
+                                text(shown).text_size(9.).text_color(rgb(fg(tok::color::FG_FAINT))),
+                            )
+                            .on_click(move || on_open(path.clone()))
+                    },
+                )))
+                .grow(),
+        )
+        .child(
+            text_signal(move || {
+                let query = submitted.get();
+                if query.is_empty() {
+                    "输入关键字搜索当前工作区".to_string()
+                } else if status_hits.get().is_empty() {
+                    format!("「{query}」无结果")
+                } else {
+                    format!("「{query}」· {} 处", status_hits.get().len())
+                }
+            })
+            .text_size(tok::font::UI_SIZE_XS as f32)
+            .text_color(rgb(fg(tok::color::FG_FAINT))),
+        )
+}
+
+/// The Settings view bound to the live store (§4.3); ranges are clamped by
+/// `ridge_core::settings` on save.
+pub fn settings_view(
+    font_size: Signal<String>,
+    scrollback: Signal<String>,
+    font_family: Signal<String>,
+    default_shell: Signal<String>,
+    default_cwd: Signal<String>,
+) -> View {
+    column()
+        .w_full()
+        .h_full()
+        .p(24.)
+        .gap(12.)
+        .child(
+            text("设置")
+                .text_size(tok::font::UI_SIZE_XL as f32)
+                .text_color(rgb(fg(tok::color::FG_DEFAULT))),
+        )
+        .child(
+            text("终端设置集（§4.3）· 关闭时落盘 APPDATA/RidgeNext/settings.json")
+                .text_size(tok::font::UI_SIZE_XS as f32)
+                .text_color(rgb(fg(tok::color::FG_MUTED))),
+        )
+        .child(setting_row("字号（8–32）", font_size))
+        .child(setting_row("scrollback（100–10000）", scrollback))
+        .child(setting_row("终端字体族（空 = 默认）", font_family))
+        .child(setting_row("默认 shell（空 = 登录 shell）", default_shell))
+        .child(setting_row("默认 cwd（空 = home）", default_cwd))
+}
+
+fn setting_row(name: &str, value: Signal<String>) -> View {
+    row()
+        .w_full()
+        .gap(10.)
+        .items_center()
+        .child(
+            text(name)
+                .text_size(tok::font::UI_SIZE_SM as f32)
+                .text_color(rgb(fg(tok::color::FG_DEFAULT)))
+                .w(190.),
+        )
+        .child(text_input(name, value).h(30.).grow())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fixture() -> PathBuf {
+        let root = std::env::temp_dir().join(format!("ridge-views-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::create_dir_all(root.join(".git")).unwrap();
+        std::fs::create_dir_all(root.join("target")).unwrap();
+        std::fs::write(root.join("README.md"), "hello ridge\nsecond line\n").unwrap();
+        std::fs::write(root.join("src").join("main.rs"), "fn main() {} // ridge\n").unwrap();
+        std::fs::write(root.join(".git").join("config"), "hidden\n").unwrap();
+        std::fs::write(root.join("target").join("junk"), "built\n").unwrap();
+        root
+    }
+
+    #[test]
+    fn flatten_lists_sorted_rows_and_recurses_only_expanded() {
+        let root = fixture();
+        let closed = flatten(&root, &HashSet::new());
+        let names: Vec<_> = closed.iter().map(|row| row.name.as_str()).collect();
+        assert_eq!(names, vec!["src", "README.md"], "dirs first, hidden/target skipped");
+        assert!(closed[0].is_dir && !closed[1].is_dir);
+
+        let mut expanded = HashSet::new();
+        expanded.insert(root.join("src").to_string_lossy().to_string());
+        let open = flatten(&root, &expanded);
+        let names: Vec<_> = open.iter().map(|row| (row.depth, row.name.as_str())).collect();
+        assert_eq!(names, vec![(0, "src"), (1, "main.rs"), (0, "README.md")]);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn search_finds_lines_and_honors_caps_and_skips() {
+        let root = fixture();
+        let hits = search(&root, "ridge", 500);
+        assert_eq!(hits.len(), 2, "README + main.rs, not .git/target");
+        assert!(hits.iter().any(|hit| hit.line_no == 1 && hit.path.ends_with("README.md")));
+        let capped = search(&root, "e", 2);
+        assert!(capped.len() <= 2, "cap respected");
+        assert!(search(&root, "   ", 500).is_empty(), "blank query is empty");
+        assert!(search(&root, "zzz-no-such", 500).is_empty(), "no results");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}

@@ -8,12 +8,20 @@
 
 mod chrome;
 mod panes;
+mod views;
 
-use std::{cell::RefCell, collections::HashMap, path::PathBuf, rc::Rc, time::Duration};
+use std::{
+    cell::RefCell,
+    collections::{HashMap, HashSet},
+    path::PathBuf,
+    rc::Rc,
+    time::Duration,
+};
 
-use panes::{CloseTabFn, Terminals, UiTab, leaf_content, tab_strip};
+use panes::{CloseTabFn, Terminals, UiTab, ViewSlots, leaf_content, tab_strip};
 use ridge_core::{
-    layout::{self, AgentPanelState, LayoutState, PanelPlacement, TabRef},
+    layout::{self, AgentPanelState, LayoutState, PanelPlacement, TabKind, TabRef},
+    settings::Settings,
     workspace::WorkspaceBook,
 };
 use ridge_ui::tokens as tok;
@@ -53,6 +61,43 @@ fn tabs_of(pane: &layout::PaneLayout) -> Vec<UiTab> {
     pane.tabs.iter().map(|tab| UiTab { id: tab.id.clone(), kind: tab.kind }).collect()
 }
 
+/// `…/RidgeNext/settings.json` beside the layout (§4.3 store).
+fn settings_path() -> PathBuf {
+    std::env::var_os("APPDATA")
+        .map(PathBuf::from)
+        .map(|dir| dir.join("RidgeNext").join("settings.json"))
+        .unwrap_or_else(|| std::env::temp_dir().join("ridge-next-settings.json"))
+}
+
+/// Missing file = normal first run; corrupt/unknown-version surfaces a note
+/// (the same honesty as the layout load).
+fn load_settings() -> (Settings, Option<String>) {
+    match std::fs::read(settings_path()) {
+        Ok(raw) => Settings::load(&raw),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => (Settings::default(), None),
+        Err(error) => (Settings::default(), Some(format!("设置读取失败：{error} → 默认"))),
+    }
+}
+
+/// Read a file for the view tabs with a size cap and honest failure text —
+/// never a blank surface (§4.4).
+fn file_text(path: &str) -> String {
+    const CAP: usize = 200 * 1024;
+    match std::fs::read(path) {
+        Ok(bytes) if bytes.len() > CAP => {
+            let head = String::from_utf8_lossy(&bytes[..CAP]);
+            format!("{head}\n…（超过 200KB，仅显示前部）")
+        }
+        Ok(bytes) => String::from_utf8(bytes)
+            .unwrap_or_else(|_| "二进制或非 UTF-8 文件（不显示内容）".to_string()),
+        Err(error) => format!("无法读取：{error}"),
+    }
+}
+
+fn parse_setting(value: &str, fallback: u16) -> u16 {
+    value.trim().parse().unwrap_or(fallback)
+}
+
 fn refs_of(tabs: &[UiTab]) -> Vec<TabRef> {
     tabs.iter().map(|tab| TabRef { id: tab.id.clone(), kind: tab.kind }).collect()
 }
@@ -68,6 +113,7 @@ fn build(cx: &mut zgx_desktop::WindowContext) {
     let (loaded, recovery) = load_structure();
     let window_width = cx.window_info.bounds.with_untracked(|bounds| bounds.size.0.max(640)) as f32;
 
+    let runtime = cx.ui.runtime.clone();
     let ui = &mut cx.ui;
     let first_pane = loaded.panes.first().cloned().unwrap_or_else(empty_pane);
     let second_pane = loaded.panes.get(1).cloned();
@@ -90,7 +136,28 @@ fn build(cx: &mut zgx_desktop::WindowContext) {
     let ws_open = ui.signal(false);
     let renaming = ui.signal(false);
     let rename_name = ui.signal(String::from("未命名工作区"));
-    let status = ui.signal(recovery.unwrap_or_default());
+    let (loaded_settings, settings_note) = load_settings();
+    let status =
+        ui.signal([recovery, settings_note].into_iter().flatten().collect::<Vec<_>>().join("；"));
+
+    // §4.3 settings bound live; saved next to the layout on close.
+    let font_size = ui.signal(loaded_settings.font_size.to_string());
+    let scrollback = ui.signal(loaded_settings.scrollback.to_string());
+    let font_family = ui.signal(loaded_settings.font_family.clone().unwrap_or_default());
+    let default_shell = ui.signal(loaded_settings.default_shell.clone().unwrap_or_default());
+    let default_cwd = ui.signal(loaded_settings.default_cwd.clone().unwrap_or_default());
+
+    // IA v3 tool views (CHG-022): tree/search/content state lives in the
+    // shell so it survives switching tabs.
+    let root_dir = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    let expanded: Signal<HashSet<String>> = ui.signal(HashSet::new());
+    let files_offset = ui.signal(0f32);
+    let search_offset = ui.signal(0f32);
+    let search_query = ui.signal(String::new());
+    let search_hits: Signal<Vec<views::SearchHit>> = ui.signal(Vec::new());
+    let search_submitted = ui.signal(String::new());
+    let contents: Rc<RefCell<HashMap<String, Signal<String>>>> =
+        Rc::new(RefCell::new(HashMap::new()));
 
     let book = Rc::new(RefCell::new(WorkspaceBook::new("ridge-next-foundation")));
     let ws_entries = ui.signal(book.borrow().entries().to_vec());
@@ -291,6 +358,71 @@ fn build(cx: &mut zgx_desktop::WindowContext) {
         })
     };
 
+    let open_search = {
+        let tabs = pane1_tabs.clone();
+        let selected = pane1_selected.clone();
+        Rc::new(move || {
+            let exists = tabs.with_untracked(|list| list.iter().any(|tab| tab.id == "search"));
+            if !exists {
+                tabs.update(|list| list.push(UiTab::file("search")));
+            }
+            selected.set("search".to_string());
+        })
+    };
+
+    // Open a real file into the view stack: read once (capped, honest on
+    // failure), keep the text in a session signal, then select the tab.
+    let open_file = {
+        let tabs = pane1_tabs.clone();
+        let selected = pane1_selected.clone();
+        let contents = contents.clone();
+        let runtime = runtime.clone();
+        Rc::new(move |path: String| {
+            if !contents.borrow().contains_key(&path) {
+                let text = file_text(&path);
+                contents.borrow_mut().insert(path.clone(), runtime.signal(text));
+            }
+            let exists = tabs.with_untracked(|list| list.iter().any(|tab| tab.id == path));
+            if !exists {
+                tabs.update(|list| list.push(UiTab::file(path.clone())));
+            }
+            selected.set(path);
+        })
+    };
+
+    // Restored file tabs read their content once at startup; a file that
+    // vanished keeps an honest "unavailable" state (no signal = missing).
+    for tab in pane1_tabs
+        .with_untracked(|list| list.clone())
+        .iter()
+        .chain(pane2_tabs.with_untracked(|list| list.clone()).iter())
+    {
+        if tab.kind == TabKind::File
+            && !matches!(tab.id.as_str(), "settings" | "files" | "search")
+            && !contents.borrow().contains_key(&tab.id)
+        {
+            let text = file_text(&tab.id);
+            contents.borrow_mut().insert(tab.id.clone(), runtime.signal(text));
+        }
+    }
+
+    let slots = ViewSlots {
+        root: root_dir.clone(),
+        expanded,
+        files_offset,
+        search_offset,
+        search_query,
+        search_hits,
+        search_submitted,
+        contents: contents.clone(),
+        on_open: open_file,
+        font_size: font_size.clone(),
+        scrollback: scrollback.clone(),
+        font_family: font_family.clone(),
+        default_shell: default_shell.clone(),
+        default_cwd: default_cwd.clone(),
+    };
+
     let new_terminal = {
         let tabs = pane1_tabs.clone();
         let selected = pane1_selected.clone();
@@ -312,10 +444,12 @@ fn build(cx: &mut zgx_desktop::WindowContext) {
         let selected1 = pane1_selected.clone();
         let selected2 = pane2_selected.clone();
         let terminals = terminals.clone();
+        let contents = contents.clone();
         Rc::new(move |id: String| {
             // Dropping the session ends its PTY: plain shell close = kill
             // (product-ux §3.3); view tabs only leave the stack.
             terminals.borrow_mut().remove(&id);
+            contents.borrow_mut().remove(&id);
             for (tabs, selected) in [(&tabs1, &selected1), (&tabs2, &selected2)] {
                 let index = tabs.with_untracked(|list| list.iter().position(|tab| tab.id == id));
                 let Some(index) = index else {
@@ -387,6 +521,7 @@ fn build(cx: &mut zgx_desktop::WindowContext) {
         PaletteCommand::new("split-down", "在下侧分割"),
         PaletteCommand::new("new-terminal", "新建终端"),
         PaletteCommand::new("focus-files", "打开 Files 视图"),
+        PaletteCommand::new("focus-search", "打开 Search 视图"),
         PaletteCommand::new("new-workspace", "新建未命名工作区"),
         PaletteCommand::new("dup-workspace", "复制当前为新工作区"),
         PaletteCommand::new("toggle-commune", "切换 Commune 面板"),
@@ -395,6 +530,7 @@ fn build(cx: &mut zgx_desktop::WindowContext) {
     let run = {
         let open_settings = open_settings.clone();
         let open_files = open_files.clone();
+        let open_search = open_search.clone();
         let new_terminal = new_terminal.clone();
         let run_split = run_split.clone();
         let new_workspace = new_workspace.clone();
@@ -407,6 +543,7 @@ fn build(cx: &mut zgx_desktop::WindowContext) {
             "split-down" => run_split(true),
             "new-terminal" => new_terminal(),
             "focus-files" => open_files(),
+            "focus-search" => open_search(),
             "new-workspace" => new_workspace(),
             "dup-workspace" => duplicate_workspace(),
             "toggle-commune" => toggle_commune(),
@@ -518,12 +655,14 @@ fn build(cx: &mut zgx_desktop::WindowContext) {
             let divider = divider.clone();
             let terminals = terminals.clone();
             let on_close = on_close.clone();
+            let slots = slots.clone();
             move |visible: bool, _cx: &mut Context| {
                 // Built inside the closure: views are consumed per render.
                 let leaf = |tabs: Signal<Vec<UiTab>>,
                             selected: Signal<String>,
                             terminals: &Terminals,
-                            on_close: &CloseTabFn| {
+                            on_close: &CloseTabFn,
+                            slots: &ViewSlots| {
                     column()
                         .w_full()
                         .h_full()
@@ -533,7 +672,11 @@ fn build(cx: &mut zgx_desktop::WindowContext) {
                             Rc::new(|_| {}),
                             on_close.clone(),
                         ))
-                        .child(leaf_content(tabs, selected, terminals.clone()).grow().w_full())
+                        .child(
+                            leaf_content(tabs, selected, terminals.clone(), slots.clone())
+                                .grow()
+                                .w_full(),
+                        )
                 };
                 let editor = switch(
                     {
@@ -549,12 +692,14 @@ fn build(cx: &mut zgx_desktop::WindowContext) {
                         let divider = divider.clone();
                         let terminals = terminals.clone();
                         let on_close = on_close.clone();
+                        let slots = slots.clone();
                         move |(on, vertical): (bool, bool), _cx: &mut Context| {
                             let first = leaf(
                                 pane1_tabs.clone(),
                                 pane1_selected.clone(),
                                 &terminals,
                                 &on_close,
+                                &slots,
                             );
                             if !on {
                                 return first;
@@ -564,6 +709,7 @@ fn build(cx: &mut zgx_desktop::WindowContext) {
                                 pane2_selected.clone(),
                                 &terminals,
                                 &on_close,
+                                &slots,
                             );
                             split(
                                 divider.clone(),
@@ -668,10 +814,16 @@ fn build(cx: &mut zgx_desktop::WindowContext) {
         cx.ui.input.focus(&cx.ui.scene, Some(node));
     }
 
-    // Save structure on close (§3.6: normal-close write).
+    // Save structure and settings on close (§3.6 / §4.3: normal-close write).
     {
         let gather = gather.clone();
         let path = layout_path();
+        let base = loaded_settings.clone();
+        let font_size = font_size.clone();
+        let scrollback = scrollback.clone();
+        let font_family = font_family.clone();
+        let default_shell = default_shell.clone();
+        let default_cwd = default_cwd.clone();
         cx.on_closed(move || {
             let state = gather();
             let bytes = layout::save(&state);
@@ -681,6 +833,30 @@ fn build(cx: &mut zgx_desktop::WindowContext) {
             match std::fs::write(&path, bytes) {
                 Ok(()) => println!("LAYOUT saved path={}", path.display()),
                 Err(error) => println!("LAYOUT save-failed path={} error={error}", path.display()),
+            }
+
+            let mut settings = base.clone();
+            settings.font_size =
+                parse_setting(&font_size.with_untracked(|v| v.clone()), base.font_size);
+            settings.scrollback =
+                parse_setting(&scrollback.with_untracked(|v| v.clone()), base.scrollback);
+            let optional = |value: &Signal<String>| {
+                let text = value.with_untracked(|v| v.clone());
+                let text = text.trim();
+                if text.is_empty() { None } else { Some(text.to_string()) }
+            };
+            settings.font_family = optional(&font_family);
+            settings.default_shell = optional(&default_shell);
+            settings.default_cwd = optional(&default_cwd);
+            let target = settings_path();
+            if let Some(parent) = target.parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            match std::fs::write(&target, settings.save()) {
+                Ok(()) => println!("SETTINGS saved path={}", target.display()),
+                Err(error) => {
+                    println!("SETTINGS save-failed path={} error={error}", target.display())
+                }
             }
         });
     }
