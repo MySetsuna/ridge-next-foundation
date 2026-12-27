@@ -8,6 +8,9 @@
   zgx 通过 path 依赖本地 checkout `D:\Coding\zgx`（`apps/ridge-desktop/Cargo.toml`），不是 release 依赖。
 - SpecTree 治理：`specs/` 与 `changes/` 是唯一权威；`specs/` 禁止手改，只能通过 `.spectree/proposals/CHG-NNN.json` + `./stc.cmd apply CHG-NNN --confirm`。
 - 已完成 CHG-029 ～ CHG-054（主题 token 桥接、无边框圆角窗口、终端颜色 token 化、键盘激活、焦点环（ridge 侧自建 `panes::focus_control`）、Win10 ConPTY 自动准备、UI kit `ui.rs`、tabstrip 对齐原型等）。
+- **CHG-038..040 已完成（2026-12-26）**：主题 JSON（`APPDATA/RidgeNext/themes/*.json` 诚实加载/报错）、应用内自建命令面板（玻璃浮层 + 匹配高亮）、动效与全局滚动条。
+  - 动效原语 `panes::Transition`（信号 + 16ms 任务 ticker，`motion.fast/base` + `ease_standard/ease_exit`，reduced-motion 实时取系统偏好）：Commune/Communion 面板与 remote 滑层双向渐变，命令面板仅入场（引擎 modal 无出口钩子）。
+  - 滚动条：几何 `panes::scrollbar_style()`（8px、full 圆角、无轨道、平台无关）+ 颜色主题 token（`tok::scrollbar::THUMB/THUMB_ACTIVE/TRACK` 经 `register_ridge_theme` 注册）。**下一个队列项是 CHG-041（设置视图升级）**。
 - 真窗口自动化脚本（均通过）：
   - `scripts/windows-ridge-desktop-smoke.ps1`（真实 PTY 往返 + `RIDGE_PTY_OK`）
   - `scripts/windows-ridge-visual-regression.ps1`（启动、截图、header 高度/luma、焦点环 accent 像素、Ctrl+Shift+P 打开设置）
@@ -22,6 +25,8 @@
 - Windows 正在运行的 `ridge-desktop.exe` 会独占 `target/debug/ridge-desktop.exe`，导致 `cargo build/test` 报 `os error 5 / 拒绝访问`。**改代码前先 `taskkill //F //IM ridge-desktop.exe`**。
 - PowerShell 5.1 的坑：`Expand-Archive` 不支持 nupkg（用 `[System.IO.Compression.ZipFile]::ExtractToDirectory`）；`curl` 需临时 `$ErrorActionPreference='Continue'`；`Get-FileHash` 可能缺失（用 `.NET SHA256`）；`Start-Process` 重定向读 `ExitCode` 前要缓存 `$process.Handle` 并 `WaitForExit()`；抢前台用 `AttachThreadInput` 的 `ForceForeground`。
 - **不要留临时脚本在仓库**（`*.tmp.js`、`conv.tmp.js` 之类的文件会触发 `POLICY_E_UNAUTHORIZED_DIFF` 阻止 `stc lock`）。截图也放 `%TEMP%` 或 `.tmpimg/` 并在 lock 前删除。
+- 前台噪声的真实形态（2026-12-26 记录）：本机可能被其他应用（如 `D:\Douyin AR\orionkit.exe`，窗口名 Muse）**整段会话**占据前台，此时两条官方 RUNTIME 脚本也会间歇失败（SetForegroundWindow/AttachThreadInput 被拒），且 PostMessage 合成键盘对 zgx/winit 无效（依赖真实激活与异步键态）。遇此先确认前台所属进程，再决定重跑；不要为此改脚本断言。
+- `stc.cmd` 的 node 探针偶发「另一个程序正在使用此文件」→ 直接重试即可（瞬时占用，非仓库问题）。
 - `stc verify --run-tests` 的测试命令是 `cargo test --workspace`；`stc lock` 会检查当前 diff 是否在 lock 的 allowedPaths 内，新文件必须在节点 codeTargets 内（先改 proposal→apply 扩展节点，或把节点加进 change 的 `affects:`）。
 
 ## 3. 施工路线图（队列顺序）
