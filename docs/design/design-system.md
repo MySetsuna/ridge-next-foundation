@@ -173,17 +173,25 @@
 
 - `colors` 的 key **只能是 §1 定义的 token 名**（token 表是名字的唯一来源）；`type` ∈ `dark|light`；`background.image` 为 `null` 或图片路径/资源；`loader` 为首帧加载指示双色。
 - 文件格式与旧 `ridge.theme` **不兼容、不导入**（数据零迁移，见 `product-ux.md` §9）。
+- **落地位置（CHG-038）**：用户主题文件在 `%APPDATA%/RidgeNext/themes/*.json`，每个文件可含多个主题条目；目录缺失属正常首启（静默）。
+- **诚实加载（CHG-038）**：损坏 / 未知版本的主题文件在状态行与设置视图中**可见报告**（文件名 + 原始字节数），不重写、不静默替换；`colors` 含未知 token 或缺少任一 `terminal.ansi.0–15` 的条目被拒绝并同样报告。
+- **当前主题持久化（CHG-038）**：激活的主题 id 存 `settings.json` 的 `theme` 字段（缺省 = 内置 `ridge-dark`），启动时在首帧绘制前应用（承接 §2.2 防闪烁）。
 
 ### 2.2 能力（全量承接）
 
-- **内置主题**：随应用打包、只读；首批实现应按新 token 手工重建旧产品 8 个调色板的语义等价版（endless-dark、boundless-light、dark、sand、grass、soil、wheat、starsky）——这是内容参考，不是格式导入。
+- **内置主题**：随应用打包、只读；首批实现应按新 token 手工重建旧产品 8 个调色板的语义等价版（endless-dark、boundless-light、dark、sand、grass、soil、wheat、starsky）——这是内容参考，不是格式导入。**M01 现状（CHG-038）**：内置仅 `ridge-dark`（design-system §1 dark 基准值的 token 级重建），8 调色板重建为后续候选，未排期。
 - **自定义主题编辑器**：逐 token 取色（含完整 ANSI-16）、背景图 + 透明度、loader 双色、实时预览；自定义主题 id 前缀 `custom-`，存应用数据目录。
 - **首帧防闪烁**：启动在首帧绘制前应用"最后激活主题"（由平台层记录），主题切换全程无闪白。
 - **作用域隔离**：主题只写本应用；未来 Remote 端不得回写宿主主题。
 
-### 2.3 实现绑定（假设）
+### 2.3 实现绑定（CHG-037/038 落地）
 
-zgx 是 retained-mode 原生 GUI，**没有 CSS 变量机制**；token/主题如何绑定到 zgx 的样式系统（主题结构、运行时切换、首帧时机）**待核验 zgx 能力后实现**，见 §8。本规范只固定名字、值与行为，不固定绑定机制。
+zgx 是 retained-mode 原生 GUI，**没有 CSS 变量机制**；已核验并落地的绑定（`apps/ridge-desktop/src/main.rs`）：
+
+- **注册**：每个主题（内置 `ridge-dark` + 每个有效用户主题条目）按 id 注册为一个 zgx `Theme`；design-system token → zgx theme token 的映射以 §1 dark 基准值为回退，用户主题只覆盖其 `colors` 给出的 token（`focus.ring` 继续由系统 token 覆盖指向 `color.accent.default`，CHG-037）。
+- **切换**：设置视图切换即重注册目标主题并设为当前（zgx 内建控件——菜单、输入框、调色板——跟随），同时对所有活动终端会话重放 `terminal.*` 覆盖（终端颜色 = 主题 `terminal.*` token，未给出的槽位回退 design-system 基准）。
+- **首帧时机**：启动时在首帧绘制前按 `settings.json` 的 `theme` 应用当前主题（§2.2 防闪烁）。
+- **已知限制**：自绘视图（Files/Search/Settings 等）仍消费 `ridge-ui` 常量（§2.3 无 CSS 变量机制的约束），切换只驱动终端表面与 zgx 内建控件；自绘视图的运行时换肤是后续候选。
 
 ## 3. 排版
 

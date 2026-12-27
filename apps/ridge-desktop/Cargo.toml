@@ -9,7 +9,6 @@ rust-version.workspace = true
 # framework fixes can be tested without a separate zgx pre-build.
 zgx = { path = "../../../zgx/crates/zgx" }
 zgx-desktop = { path = "../../../zgx/crates/zgx-desktop", features = ["terminal"] }
-zgx-components = { path = "../../../zgx/crates/zgx-components" }
 ridge-core.workspace = true
 ridge-ui.workspace = true
 serde.workspace = true

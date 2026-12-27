@@ -163,6 +163,22 @@ pub mod material {
     pub const SHADOW: &str = "0 24px 70px rgba(0,0,0,0.5)";
 }
 
+/// Global scrollbar (`design-system` §7.5, CHG-040): an 8px fully-rounded
+/// thumb at `scrollbar.thumb` / `.active` over a transparent track, the
+/// same on every platform. The colours register as zgx theme tokens
+/// (`main::register_ridge_theme`); the geometry is the `ScrollbarStyle`
+/// built by `ridge-desktop::panes::scrollbar_style`.
+pub mod scrollbar {
+    /// Thumb thickness at rest and under the pointer (`ScrollbarStyle`).
+    pub const THUMB_PX: f32 = 8.;
+    /// Thumb at rest (`scrollbar.thumb`).
+    pub const THUMB: &str = "rgba(255,255,255,0.16)";
+    /// Thumb under the pointer, dragged or focused (`scrollbar.thumb.active`).
+    pub const THUMB_ACTIVE: &str = "rgba(255,255,255,0.28)";
+    /// No track (`scrollbar.track`).
+    pub const TRACK: &str = "transparent";
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -230,6 +246,16 @@ mod tests {
         let ansi: Vec<&str> = terminal::ANSI.to_vec();
         assert_eq!(ansi.len(), 16, "every theme must fill all 16 ANSI slots");
         assert!(ansi.iter().all(|c| c.len() == 7 && c.starts_with('#')));
+    }
+
+    #[test]
+    fn scrollbar_spec_matches_the_design_system() {
+        // §7.5 (CHG-040): 8px thumb, .16 at rest / .28 under the pointer, no
+        // track. (f32/&str equality is not const-stable, so this runs.)
+        assert_eq!(scrollbar::THUMB_PX, 8.);
+        assert_eq!(scrollbar::THUMB, "rgba(255,255,255,0.16)");
+        assert_eq!(scrollbar::THUMB_ACTIVE, "rgba(255,255,255,0.28)");
+        assert_eq!(scrollbar::TRACK, "transparent");
     }
 
     #[test]

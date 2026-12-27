@@ -23,7 +23,14 @@ Performance: record idle CPU/wakeups, RSS/private bytes, GPU time, damaged area,
 ## Local SpecTree tooling (2026-12-25)
 
 - `@mysetsuna/spectree` is pinned to `0.4.0` in `package.json` and `package-lock.json`; restore it with `npm.cmd install --ignore-scripts`.
-- Use `.\stc.cmd next`, `.\stc.cmd status`, `.\stc.cmd validate` and the other commands documented in `AGENTS.md`. The launcher runs the project-local package with the installed Node.js `v24.24.0` executable, avoiding nvm default-version changes and the PowerShell 5.1 script-policy block.
+- Use `.\stc.cmd next`, `.\stc.cmd status`, `.\stc.cmd validate` and the other commands documented in `AGENTS.md`. The launcher runs the project-local package and resolves Node.js **at run time**; it hard-codes no absolute path. Resolution order (`stc.cmd`, L2-BASELINE-001 / CHG-038 R-004):
+  1. `STC_NODE` environment variable — an explicit override. Set but unusable is a hard failure, because an override that silently fell back would let the wrong runtime run.
+  2. `node.exe` on `PATH`.
+  3. the NVM installation root — `NVM_HOME` when it holds `nvm.exe`, else the directory containing `nvm.exe`, else `NVM_SYMLINK` (used directly, since it is a junction to the active version rather than a version folder). For a version root the highest numeric `v*\node.exe` wins.
+  The chosen runtime must report a major version of at least 18. On failure the launcher prints every candidate it tried plus the `STC_NODE` remediation hint and exits non-zero, so a broken launcher fails loudly instead of silently. This removes the previous hard dependency on `D:\nvm\v24.24.0\node.exe`, which did not exist on this machine and made every `.\stc.cmd` invocation fail with "系统找不到指定的路径".
+  Observed on 2026-12-26: candidate 2 resolves to `C:\DevKit\nodejs\node.exe` (`v25.9.0`, nvm symlink at `NVM_SYMLINK`, root `NVM_HOME=C:\DevKit\nvm`).
+  The `.cmd` launcher itself is kept (rather than a `.ps1`) to avoid the PowerShell 5.1 script-policy block.
+- The launcher does not depend on whichever version `nvm use` currently points at: the `STC_NODE` override and the version gate are both tested, and the NVM-root branch selects the highest installed version rather than the first one enumerated.
 - `opencode.json` starts the same local package over MCP stdio with workspace `cwd`. Verify both `opencode mcp list` and an actual SpecTree tool result; a cached tool schema alone is not a successful connection.
 - `stc next` is advisory and can select a pending change other than the active lock. Follow the active-lock guard in `AGENTS.md`; never treat a lock conflict as completed work.
 

@@ -157,68 +157,70 @@ pub fn files_view(
                     .text_color(rgb(fg(tok::color::FG_FAINT))),
             ),
         )
-        .child(scroll(offset).child(column().w_full().gap(tok::space::S1 as f32).child(keyed(
-            move || {
-                let set = getter_expanded.get();
-                flatten(&key_root, &set)
-            },
-            move |row_data: TreeRow, _cx: &mut Context| {
-                let expanded = expanded.clone();
-                let on_open = on_open.clone();
-                let path = row_data.path.clone();
-                let name = row_data.name.clone();
-                let indent = (row_data.depth as f32) * 14. + 4.;
-                let is_dir = row_data.is_dir;
-                let toggle_path = row_data.path.clone();
-                let activate: Rc<dyn Fn()> = {
+        .child(crate::panes::ridge_scroll(offset).child(
+            column().w_full().gap(tok::space::S1 as f32).child(keyed(
+                move || {
+                    let set = getter_expanded.get();
+                    flatten(&key_root, &set)
+                },
+                move |row_data: TreeRow, _cx: &mut Context| {
                     let expanded = expanded.clone();
                     let on_open = on_open.clone();
-                    let toggle_path = toggle_path.clone();
-                    let path = path.clone();
-                    Rc::new(move || {
-                        if is_dir {
-                            expanded.update(|set| {
-                                if !set.remove(&toggle_path) {
-                                    set.insert(toggle_path.clone());
-                                }
-                            });
-                        } else {
-                            on_open(path.clone());
-                        }
-                    })
-                };
-                let key = activate.clone();
-                let row_view = row()
-                    .w_full()
-                    .h(24.)
-                    .px(tok::space::S3 as f32)
-                    .gap(tok::space::S3 as f32)
-                    .items_center()
-                    .rounded(tok::radius::SM as f32)
-                    .pl(indent + 6.)
-                    .child(
-                        text(if is_dir {
-                            if expanded.with_untracked(|set| set.contains(&toggle_path)) {
-                                "▾"
+                    let path = row_data.path.clone();
+                    let name = row_data.name.clone();
+                    let indent = (row_data.depth as f32) * 14. + 4.;
+                    let is_dir = row_data.is_dir;
+                    let toggle_path = row_data.path.clone();
+                    let activate: Rc<dyn Fn()> = {
+                        let expanded = expanded.clone();
+                        let on_open = on_open.clone();
+                        let toggle_path = toggle_path.clone();
+                        let path = path.clone();
+                        Rc::new(move || {
+                            if is_dir {
+                                expanded.update(|set| {
+                                    if !set.remove(&toggle_path) {
+                                        set.insert(toggle_path.clone());
+                                    }
+                                });
                             } else {
-                                "▸"
+                                on_open(path.clone());
                             }
-                        } else {
-                            "·"
                         })
-                        .text_size(tok::font::UI_SIZE_XS as f32)
-                        .text_color(rgb(fg(tok::color::FG_FAINT))),
-                    )
-                    .child(text(name).text_size(tok::font::UI_SIZE_SM as f32).text_color(rgb(fg(
-                        if is_dir { tok::color::FG_DEFAULT } else { tok::color::FG_MUTED },
-                    ))))
-                    .hover(crate::panes::hover_wash)
-                    .focusable(true)
-                    .focus(crate::panes::focus_ring)
-                    .on_click(move || activate());
-                crate::panes::key_activate(row_view, key)
-            },
-        ))))
+                    };
+                    let key = activate.clone();
+                    let row_view = row()
+                        .w_full()
+                        .h(24.)
+                        .px(tok::space::S3 as f32)
+                        .gap(tok::space::S3 as f32)
+                        .items_center()
+                        .rounded(tok::radius::SM as f32)
+                        .pl(indent + 6.)
+                        .child(
+                            text(if is_dir {
+                                if expanded.with_untracked(|set| set.contains(&toggle_path)) {
+                                    "▾"
+                                } else {
+                                    "▸"
+                                }
+                            } else {
+                                "·"
+                            })
+                            .text_size(tok::font::UI_SIZE_XS as f32)
+                            .text_color(rgb(fg(tok::color::FG_FAINT))),
+                        )
+                        .child(text(name).text_size(tok::font::UI_SIZE_SM as f32).text_color(rgb(
+                            fg(if is_dir { tok::color::FG_DEFAULT } else { tok::color::FG_MUTED }),
+                        )))
+                        .hover(crate::panes::hover_wash)
+                        .focusable(true)
+                        .focus(crate::panes::focus_ring)
+                        .on_click(move || activate());
+                    crate::panes::key_activate(row_view, key)
+                },
+            )),
+        ))
 }
 
 /// The Search view: honest empty / no-results states; hits open files (§3.2).
@@ -268,7 +270,7 @@ pub fn search_view(
                 ),
         )
         .child(
-            scroll(offset)
+            crate::panes::ridge_scroll(offset)
                 .child(column().w_full().gap(tok::space::S1 as f32).child(keyed(
                     move || hits.get(),
                     move |hit: SearchHit, _cx: &mut Context| {
@@ -313,6 +315,17 @@ pub fn search_view(
         )
 }
 
+/// The theme picker's state (design-system §2.1, CHG-038): the active id,
+/// the registered choices (`id`, `label`), the switch action and any surfaced
+/// file-load note.
+#[derive(Clone)]
+pub struct ThemeSlots {
+    pub active: Signal<String>,
+    pub list: Vec<(String, String)>,
+    pub on_switch: Rc<dyn Fn(String)>,
+    pub note: String,
+}
+
 /// The Settings view bound to the live store (§4.3); ranges are clamped by
 /// `ridge_core::settings` on save.
 pub fn settings_view(
@@ -321,6 +334,7 @@ pub fn settings_view(
     font_family: Signal<String>,
     default_shell: Signal<String>,
     default_cwd: Signal<String>,
+    themes: ThemeSlots,
 ) -> View {
     column()
         .w_full()
@@ -345,6 +359,64 @@ pub fn settings_view(
         .child(setting_row("终端字体族（空 = 默认）· 主题桥接后生效", font_family))
         .child(setting_row("默认 shell（空 = 登录 shell）", default_shell))
         .child(setting_row("默认 cwd（空 = home）", default_cwd))
+        .child(theme_row(themes))
+}
+
+/// Theme choice bound to the design-system §2 themes (`ridge-dark` plus the
+/// valid `themes/*.json` entries). Switching takes effect immediately; a
+/// corrupt or unknown-version file is surfaced here as a visible note rather
+/// than silently dropped.
+fn theme_row(theme: ThemeSlots) -> View {
+    let active_theme = theme.active.clone();
+    let on_theme = theme.on_switch.clone();
+    let theme_note = theme.note.clone();
+    let mut chips = row().gap(tok::space::S3 as f32).items_center();
+    for (id, label) in theme.list.clone() {
+        let active = active_theme.clone();
+        let id_for_state = id.clone();
+        let id_for_click = id.clone();
+        let on_theme = on_theme.clone();
+        let selected = active.with_untracked(|current| current == &id_for_state);
+        let chip = button()
+            .h(28.)
+            .px(tok::space::S5 as f32)
+            .rounded(tok::radius::MD as f32)
+            .bg(if selected {
+                rgba(crate::panes::tok_rgb_alpha(tok::state::SELECTED))
+            } else {
+                rgba(crate::panes::tok_rgb_alpha(tok::state::HOVER))
+            })
+            .child(text(label).text_size(tok::font::UI_SIZE_SM as f32))
+            .on_click(move || on_theme(id_for_click.clone()));
+        chips = chips.child(chip);
+    }
+    column()
+        .w_full()
+        .gap(tok::space::S3 as f32)
+        .child(
+            text("主题（design-system §2）")
+                .text_size(tok::font::UI_SIZE_SM as f32)
+                .text_color(rgb(fg(tok::color::FG_DEFAULT))),
+        )
+        .child(chips)
+        .child(
+            text_signal({
+                let active_theme = active_theme.clone();
+                let note = theme_note.clone();
+                move || {
+                    if note.is_empty() {
+                        format!(
+                            "主题文件：APPDATA/RidgeNext/themes/*.json · 当前：{}",
+                            active_theme.get()
+                        )
+                    } else {
+                        format!("主题：{note}")
+                    }
+                }
+            })
+            .text_size(tok::font::UI_SIZE_XS as f32)
+            .text_color(rgb(fg(tok::color::FG_FAINT))),
+        )
 }
 
 fn setting_row(name: &str, value: Signal<String>) -> View {
@@ -365,8 +437,10 @@ fn setting_row(name: &str, value: Signal<String>) -> View {
 mod tests {
     use super::*;
 
-    fn fixture() -> PathBuf {
-        let root = std::env::temp_dir().join(format!("ridge-views-{}", std::process::id()));
+    /// Unique per test: the two tests run in parallel and must not share a
+    /// fixture root (one `remove_dir_all` would race the other's writes).
+    fn fixture(tag: &str) -> PathBuf {
+        let root = std::env::temp_dir().join(format!("ridge-views-{}-{}", std::process::id(), tag));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(root.join("src")).unwrap();
         std::fs::create_dir_all(root.join(".git")).unwrap();
@@ -380,7 +454,7 @@ mod tests {
 
     #[test]
     fn flatten_lists_sorted_rows_and_recurses_only_expanded() {
-        let root = fixture();
+        let root = fixture("flatten");
         let closed = flatten(&root, &HashSet::new());
         let names: Vec<_> = closed.iter().map(|row| row.name.as_str()).collect();
         assert_eq!(names, vec!["src", "README.md"], "dirs first, hidden/target skipped");
@@ -396,7 +470,7 @@ mod tests {
 
     #[test]
     fn search_finds_lines_and_honors_caps_and_skips() {
-        let root = fixture();
+        let root = fixture("search");
         let hits = search(&root, "ridge", 500);
         assert_eq!(hits.len(), 2, "README + main.rs, not .git/target");
         assert!(hits.iter().any(|hit| hit.line_no == 1 && hit.path.ends_with("README.md")));

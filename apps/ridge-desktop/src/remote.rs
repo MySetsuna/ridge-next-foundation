@@ -31,8 +31,11 @@ const PANEL_GLASS_OPACITY: f32 = 0.95;
 /// The panel's live state, owned by the shell (signals survive renders).
 #[derive(Clone)]
 pub struct RemoteState {
-    /// Panel visibility.
-    pub open: Signal<bool>,
+    /// Appear/disappear (§5, CHG-040): the slide-over mounts, fades and
+    /// slides in from the right over `motion.duration.base`, and fades out
+    /// over `motion.duration.fast` before unmounting — instant under the
+    /// system reduced-motion preference, with the state change intact.
+    pub fade: crate::panes::Transition,
     /// `false` = 接入 (connect), `true` = 被接入 (accept).
     pub accept: Signal<bool>,
     // Connect tab.
@@ -334,12 +337,15 @@ fn accept_tab(state: &RemoteState) -> View {
 }
 
 /// The slide-over itself: right side under the header, single instance,
-/// Escape/✕ close it; it never switches the workspace view (§3.8).
+/// Escape/✕ close it; it never switches the workspace view (§3.8). It
+/// appears with a short task-driven fade/slide from the right and fades
+/// back out before unmounting (§5, CHG-040).
 pub fn remote_panel(state: RemoteState) -> View {
+    let mounted = state.fade.mounted();
     switch(
         {
-            let open = state.open.clone();
-            move || open.get()
+            let mounted = mounted.clone();
+            move || mounted.get()
         },
         {
             let state = state.clone();
@@ -348,7 +354,8 @@ pub fn remote_panel(state: RemoteState) -> View {
                     return div();
                 }
                 let accept = state.accept.clone();
-                let close = state.open.clone();
+                let fade = state.fade.clone();
+                let close = fade.clone();
                 column()
                     .absolute()
                     .top(tok::chrome::HEADER_HEIGHT as f32)
@@ -401,7 +408,7 @@ pub fn remote_panel(state: RemoteState) -> View {
                                 let activate: Rc<dyn Fn()> = {
                                     let close = close.clone();
                                     Rc::new(move || {
-                                        close.set(false);
+                                        close.close();
                                     })
                                 };
                                 let key = activate.clone();
@@ -443,7 +450,7 @@ pub fn remote_panel(state: RemoteState) -> View {
                         },
                     ))
                     .child({
-                        let close = state.open.clone();
+                        let close = state.fade.clone();
                         row()
                             .w_full()
                             .items_center()
@@ -453,7 +460,7 @@ pub fn remote_panel(state: RemoteState) -> View {
                                 let activate: Rc<dyn Fn()> = {
                                     let close = close.clone();
                                     Rc::new(move || {
-                                        close.set(false);
+                                        close.close();
                                     })
                                 };
                                 let key = activate.clone();
@@ -466,6 +473,9 @@ pub fn remote_panel(state: RemoteState) -> View {
                                 .on_click(move || activate())
                             })
                     })
+                    // The fade/slide rides the compositor (opacity + translate),
+                    // so the panel's layout and its siblings never relayout.
+                    .reactive_style(fade.style())
             }
         },
     )

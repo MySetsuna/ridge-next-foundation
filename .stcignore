@@ -1,2 +1,11 @@
 # Project-specific SpecTree ignore patterns.
 # Common generated directories are ignored by default.
+
+# Freebuff local project state (also excluded from git in .git/info/exclude).
+# Not project source: owned by an external tool, must not enter the managed baseline.
+.freebuff
+
+# Screenshots written by the external theme-smoke runner (2026-12-26).
+# No spec, change, or script under this repository references them, so they are
+# neither source nor traceable evidence for any change.
+.freepi

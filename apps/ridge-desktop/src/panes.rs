@@ -8,10 +8,11 @@
 //! `on_drag` / `on_drop` payload pattern.
 
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::{HashMap, HashSet},
     path::PathBuf,
     rc::Rc,
+    time::Duration,
 };
 
 use ridge_core::layout::{HistoryMode, TabKind};
@@ -23,7 +24,7 @@ use zgx::{
     scene::Color,
     terminal::{Terminal, TerminalColors, TerminalOptions, terminal},
 };
-use zgx_desktop::WindowBounds;
+use zgx_desktop::{TaskSpawner, WindowBounds};
 
 pub type SelectTab = Rc<dyn Fn(String)>;
 pub type CloseTabFn = Rc<dyn Fn(String)>;
@@ -231,15 +232,34 @@ fn rgba_color(token: &str) -> Color {
 /// The 16 ANSI entries, foreground/background, cursor and selection all come
 /// from `ridge-ui::tokens` so the terminal matches the design authority and
 /// follows the same single source as the chrome (CHG-033).
-pub fn terminal_colors() -> TerminalColors {
+/// The §1.4 terminal surface colors, overlayed with a user theme's
+/// `terminal.*` tokens when one is active (design-system §2.1). Any token the
+/// theme leaves out keeps the design-system baseline value.
+///
+/// A selection background may be `rgba(...)` (the baseline) or `#rrggbb`;
+/// both forms are accepted so a theme file can write either honestly.
+pub fn terminal_colors_for(entry: Option<&ridge_core::settings::ThemeEntry>) -> TerminalColors {
+    let pick = |token: &str, fallback: &str| -> String {
+        entry
+            .and_then(|theme| theme.colors.get(token))
+            .cloned()
+            .unwrap_or_else(|| fallback.to_string())
+    };
+    let selection = pick("terminal.selection.bg", tok::terminal::SELECTION_BG);
     TerminalColors {
-        foreground: Some(hex_color(tok::terminal::FG)),
-        background: Some(hex_color(tok::terminal::BG)),
-        cursor: Some(hex_color(tok::terminal::CURSOR)),
-        cursor_text: Some(hex_color(tok::terminal::CURSOR_TEXT)),
-        selection_background: Some(rgba_color(tok::terminal::SELECTION_BG)),
+        foreground: Some(hex_color(&pick("terminal.fg", tok::terminal::FG))),
+        background: Some(hex_color(&pick("terminal.bg", tok::terminal::BG))),
+        cursor: Some(hex_color(&pick("terminal.cursor", tok::terminal::CURSOR))),
+        cursor_text: Some(hex_color(&pick("terminal.cursor-text", tok::terminal::CURSOR_TEXT))),
+        selection_background: Some(if selection.trim_start().starts_with("rgba") {
+            rgba_color(&selection)
+        } else {
+            hex_color(&selection)
+        }),
         selection_foreground: None,
-        ansi: std::array::from_fn(|index| Some(hex_color(tok::terminal::ANSI[index]))),
+        ansi: std::array::from_fn(|index| {
+            Some(hex_color(&pick(&format!("terminal.ansi.{index}"), tok::terminal::ANSI[index])))
+        }),
     }
 }
 
@@ -248,6 +268,208 @@ pub fn terminal_colors() -> TerminalColors {
 pub fn tok_rgba(hex: &str, opacity: f32) -> u32 {
     let alpha = (opacity * 255.0).round().clamp(0.0, 255.0) as u32;
     (tok_rgb(hex) << 8) | alpha
+}
+
+// ---- CHG-040: the global scrollbar (§7.5) and signal-driven motion (§5) --
+
+/// The slide distance of a panel transition, in px. The design system fixes
+/// the durations and easings (§1.8) but not the distance; 8px keeps the move
+/// perceptible without travelling (CHG-040 decision, recorded in the change).
+pub(crate) const TRANSITION_SLIDE_PANEL_PX: f32 = 8.;
+/// The remote slide-over's larger slide (it travels from the window edge).
+pub(crate) const TRANSITION_SLIDE_REMOTE_PX: f32 = 24.;
+
+/// The app-wide scrollbar look (design-system §7.5, CHG-040): zgx's own bar
+/// on every platform (`platform: false` — no Windows arrows/widening, no
+/// GNOME fade-in), an 8px fully-rounded thumb at rest and under the pointer,
+/// no track fill. The thumb colours come from the theme tokens
+/// `scrollbar.thumb` / `.active` (`register_ridge_theme` registers the
+/// design-system alphas), so the bar follows the same authority as the rest
+/// of the chrome.
+pub fn scrollbar_style() -> zgx::compose::ScrollbarStyle {
+    zgx::compose::ScrollbarStyle {
+        platform: Some(false),
+        thickness: Some(tok::scrollbar::THUMB_PX),
+        active_thickness: Some(tok::scrollbar::THUMB_PX),
+        track_fill: Some(false),
+        active_color: Some(true),
+        ..Default::default()
+    }
+}
+
+/// A `scroll` view carrying the global scrollbar spec (§7.5).
+pub fn ridge_scroll(offset: Signal<f32>) -> View {
+    scroll(offset).scrollbar_style(scrollbar_style())
+}
+
+/// `motion.easing.standard` — `cubic-bezier(0.2, 0, 0, 1)` (§1.8).
+pub fn ease_standard(t: f32) -> f32 {
+    cubic_bezier(0.2, 0., 0., 1., t)
+}
+
+/// `motion.easing.exit` — `cubic-bezier(0.4, 0, 1, 1)` (§1.8).
+pub fn ease_exit(t: f32) -> f32 {
+    cubic_bezier(0.4, 0., 1., 1., t)
+}
+
+/// Evaluate `cubic-bezier(x1, y1, x2, y2)` (endpoints implicit 0,0/1,1) at
+/// `t`: Newton's iteration on x with the derivative, clamped — the design
+/// system's easings have monotone x, so it converges from `u = t`.
+fn cubic_bezier(x1: f32, y1: f32, x2: f32, y2: f32, t: f32) -> f32 {
+    let t = t.clamp(0., 1.);
+    let x_at = |u: f32| -> f32 {
+        let v = 1. - u;
+        3. * v * v * u * x1 + 3. * v * u * u * x2 + u * u * u
+    };
+    let dx_at = |u: f32| -> f32 {
+        let v = 1. - u;
+        3. * v * v * x1 + 6. * v * u * (x2 - x1) + 3. * u * u * (1. - x2)
+    };
+    let y_at = |u: f32| -> f32 {
+        let v = 1. - u;
+        3. * v * v * u * y1 + 3. * v * u * u * y2 + u * u * u
+    };
+    let mut u = t;
+    for _ in 0..12 {
+        let err = x_at(u) - t;
+        if err.abs() < 1e-6 {
+            break;
+        }
+        let slope = dx_at(u);
+        if slope.abs() < 1e-6 {
+            break;
+        }
+        u = (u - err / slope).clamp(0., 1.);
+    }
+    y_at(u)
+}
+
+/// The fade pair at `progress`: the opacity, and the slide still remaining
+/// (the rest of the translate). Pure so the transition math is unit-testable
+/// without a reactive runtime.
+pub(crate) fn transition_transform(progress: f32, slide: (f32, f32)) -> (f32, f32, f32) {
+    let p = progress.clamp(0., 1.);
+    (p, slide.0 * (1. - p), slide.1 * (1. - p))
+}
+
+/// One short, task-driven overlay transition (§5, CHG-040).
+///
+/// zgx exposes no CSS-style transition API (CHG-029 §10 review), so — like
+/// the splash — a 16 ms ticker drives `progress`: `open` mounts at once and
+/// fades/slides in over `motion.duration.base` with `motion.easing.standard`;
+/// `close` reverses over `motion.duration.fast` with `motion.easing.exit` and
+/// unmounts at zero. Runs are idempotent and a newer run supersedes a running
+/// one (generation ticket). Under the system reduced-motion preference both
+/// directions complete instantly — the state change itself is never omitted
+/// (§5).
+#[derive(Clone)]
+pub struct Transition {
+    mounted: Signal<bool>,
+    progress: Signal<f32>,
+    ticket: Rc<Cell<u32>>,
+    reduced: Rc<dyn Fn() -> bool>,
+    tasks: TaskSpawner,
+    slide: (f32, f32),
+}
+
+impl Transition {
+    /// `mounted`/`progress` are created by the caller (`ui.signal` in the
+    /// shell, `cx.state` in a component) so they outlive renders. An
+    /// initially-open transition (restored layout) starts completed — no
+    /// startup animation.
+    pub fn new(
+        mounted: Signal<bool>,
+        progress: Signal<f32>,
+        tasks: TaskSpawner,
+        reduced: Rc<dyn Fn() -> bool>,
+        slide: (f32, f32),
+    ) -> Self {
+        let open = mounted.get();
+        if open {
+            progress.set(1.);
+        }
+        Self { mounted, progress, ticket: Rc::new(Cell::new(0)), reduced, tasks, slide }
+    }
+
+    /// Whether the view is mounted — true through a closing fade, false only
+    /// once it has unmounted (or was never shown).
+    pub fn is_open(&self) -> bool {
+        self.mounted.get()
+    }
+
+    /// The mount signal a shell `switch` keys on.
+    pub fn mounted(&self) -> Signal<bool> {
+        self.mounted.clone()
+    }
+
+    /// Appear: mount immediately, then fade/slide in.
+    pub fn open(&self) {
+        self.run(true);
+    }
+
+    /// Disappear: fade/slide out, then unmount.
+    pub fn close(&self) {
+        self.run(false);
+    }
+
+    fn run(&self, open: bool) {
+        let my = self.ticket.get() + 1;
+        self.ticket.set(my);
+        let target = if open { 1. } else { 0. };
+        if (self.reduced)() {
+            self.progress.set(target);
+            self.mounted.set(open);
+            return;
+        }
+        let from = self.progress.get();
+        if from == target && self.mounted.get() == open {
+            return;
+        }
+        if open {
+            self.mounted.set(true);
+        }
+        let duration_ms =
+            if open { tok::motion::DURATION_BASE_MS } else { tok::motion::DURATION_FAST_MS } as f32;
+        let ease: fn(f32) -> f32 = if open { ease_standard } else { ease_exit };
+        let progress = self.progress.clone();
+        let mounted = self.mounted.clone();
+        let ticket = self.ticket.clone();
+        let tasks = self.tasks.clone();
+        tasks.spawn(async move {
+            let start = std::time::Instant::now();
+            loop {
+                zgx::timer::sleep(Duration::from_millis(16)).await;
+                if ticket.get() != my {
+                    return;
+                }
+                let t = (start.elapsed().as_secs_f32() * 1000. / duration_ms).min(1.);
+                progress.set(from + (target - from) * ease(t));
+                if t >= 1. {
+                    break;
+                }
+            }
+            if !open {
+                mounted.set(false);
+            }
+        });
+    }
+
+    /// The reactive styles to spread over the transitioning view: opacity
+    /// plus the rest of its slide. A compositor-only change (§5: translation
+    /// and opacity queue composition work, not layout or paint).
+    pub fn style(&self) -> impl Fn() -> Styles + 'static {
+        let progress = self.progress.clone();
+        let slide = self.slide;
+        move || {
+            let (opacity, dx, dy) = transition_transform(progress.get(), slide);
+            Styles::new().opacity(opacity).translate(dx, dy)
+        }
+    }
+
+    /// `view` with this transition's styles applied.
+    pub fn wrap(&self, view: View) -> View {
+        view.reactive_style(self.style())
+    }
 }
 
 /// Ellipsize a cwd to its tail — the header shows a collapsed path.
@@ -569,6 +791,10 @@ pub struct ViewSlots {
     /// The history three-mode choice (§7.4), shared by the panel page and
     /// the independent history pane so the two presentations stay one source.
     pub history_mode: Signal<HistoryMode>,
+    /// Active theme picker state (design-system §2) plus the loaded theme
+    /// entries the terminal colors are resolved from.
+    pub theme: crate::views::ThemeSlots,
+    pub theme_entries: Rc<HashMap<String, ridge_core::settings::ThemeEntry>>,
 }
 
 /// The active tab's content: a real PTY for terminal tabs, the IA v3 tool
@@ -617,8 +843,14 @@ pub fn leaf_content(
                                     ..Default::default()
                                 },
                             );
-                            // Design-system §1.4 terminal surface colors (CHG-033).
-                            created.set_colors(terminal_colors());
+                            // Design-system §1.4 terminal surface colors (CHG-033),
+                            // overlayed by the active user theme (§2.1, CHG-038).
+                            let colors = {
+                                let active = slots.theme.active.with_untracked(|v| v.clone());
+                                let entries = &slots.theme_entries;
+                                terminal_colors_for(entries.get(&active))
+                            };
+                            created.set_colors(colors);
                             // Retained for the session's lifetime: output,
                             // title (OSC 0/2) and cwd (OSC 7) events are the
                             // pane header's data and the smoke's evidence.
@@ -641,6 +873,7 @@ pub fn leaf_content(
                     slots.font_family.clone(),
                     slots.default_shell.clone(),
                     slots.default_cwd.clone(),
+                    slots.theme.clone(),
                 ),
                 TabKind::File if id == "files" => crate::views::files_view(
                     slots.root.clone(),
@@ -697,7 +930,7 @@ fn file_content(path: &str, content: Signal<String>) -> View {
                         .text_color(rgb(tok_rgb(tok::color::FG_FAINT))),
                 ),
         )
-        .child(text_area(name, content).w_full().grow())
+        .child(text_area(name, content).w_full().grow().scrollbar_style(scrollbar_style()))
 }
 
 #[cfg(test)]
@@ -710,7 +943,7 @@ mod tests {
 
     #[test]
     fn terminal_colors_mirror_design_tokens() {
-        let colors = terminal_colors();
+        let colors = terminal_colors_for(None);
         assert_eq!(colors.foreground.map(hex).as_deref(), Some(tok::terminal::FG));
         assert_eq!(colors.background.map(hex).as_deref(), Some(tok::terminal::BG));
         assert_eq!(colors.cursor.map(hex).as_deref(), Some(tok::terminal::CURSOR));
@@ -721,5 +954,67 @@ mod tests {
         assert_eq!(ansi, expected, "the 16 ANSI entries mirror terminal.ansi.*");
         let selection = colors.selection_background.expect("selection background token");
         assert_eq!(selection.3, 89, "selection alpha comes from the rgba token (0.35)");
+    }
+
+    #[test]
+    fn scrollbar_style_carries_the_design_spec() {
+        let style = scrollbar_style();
+        assert_eq!(style.platform, Some(false), "one look on every platform");
+        assert_eq!(style.thickness, Some(tok::scrollbar::THUMB_PX));
+        assert_eq!(style.active_thickness, Some(tok::scrollbar::THUMB_PX));
+        assert_eq!(style.track_fill, Some(false), "§7.5: transparent track");
+        assert_eq!(style.active_color, Some(true), "hover uses scrollbar.thumb.active");
+    }
+
+    #[test]
+    fn easings_are_the_design_system_curves() {
+        for ease in [ease_standard as fn(f32) -> f32, ease_exit] {
+            assert_eq!(ease(0.), 0., "easing starts at rest");
+            assert_eq!(ease(1.), 1., "easing completes");
+            let mut previous = 0.;
+            for step in 1..=20 {
+                let value = ease(step as f32 / 20.);
+                assert!(value >= previous, "easing never reverses");
+                assert!((0.0..=1.0).contains(&value), "easing stays in range");
+                previous = value;
+            }
+        }
+        // cubic-bezier(0.2, 0, 0, 1) rushes through the middle; cubic-bezier
+        // (0.4, 0, 1, 1) holds back and releases at the end.
+        assert!(ease_standard(0.5) > 0.5, "standard is already fast mid-way");
+        assert!(ease_exit(0.5) < 0.5, "exit holds back before releasing");
+    }
+
+    #[test]
+    fn transition_transform_fades_and_slides_to_rest() {
+        let slide = (TRANSITION_SLIDE_PANEL_PX, 0.);
+        let (opacity, dx, dy) = transition_transform(0., slide);
+        assert_eq!((opacity, dx, dy), (0., TRANSITION_SLIDE_PANEL_PX, 0.));
+        let (opacity, dx, dy) = transition_transform(1., slide);
+        assert_eq!((opacity, dx, dy), (1., 0., 0.));
+        // Progress past the endpoints clamps, never overshoots.
+        let (opacity, dx, _) = transition_transform(2., slide);
+        assert_eq!((opacity, dx), (1., 0.));
+    }
+
+    #[test]
+    fn a_theme_overlays_the_terminal_tokens_it_names() {
+        let mut colors = std::collections::BTreeMap::new();
+        colors.insert("terminal.bg".to_string(), "#020304".to_string());
+        colors.insert("terminal.ansi.3".to_string(), "#ff0000".to_string());
+        let entry = ridge_core::settings::ThemeEntry {
+            id: "ridge-test".into(),
+            label: "Test".into(),
+            kind: ridge_core::settings::ThemeKind::Dark,
+            colors,
+            background: Default::default(),
+            loader: Default::default(),
+        };
+        let themed = terminal_colors_for(Some(&entry));
+        assert_eq!(themed.background.map(hex).as_deref(), Some("#020304"));
+        assert_eq!(themed.ansi[3].map(hex).as_deref(), Some("#ff0000"));
+        // Tokens the theme does not name fall back to the design baseline.
+        assert_eq!(themed.foreground.map(hex).as_deref(), Some(tok::terminal::FG));
+        assert_eq!(themed.ansi[0].map(hex).as_deref(), Some(tok::terminal::ANSI[0]));
     }
 }

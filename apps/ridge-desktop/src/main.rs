@@ -28,16 +28,17 @@ use panes::{CloseTabFn, Terminals, UiTab, ViewSlots, leaf_content, pane_title_ro
 use remote::{RemoteState, remote_panel};
 use ridge_core::{
     layout::{self, AgentPanelState, LayoutState, PanelPlacement, TabKind, TabRef},
-    settings::Settings,
+    settings::{Settings, ThemeDocument, ThemeEntry, ThemeKind as RidgeThemeKind},
     workspace::WorkspaceBook,
 };
 use ridge_ui::tokens as tok;
 use zgx::{
-    compose::prelude::*,
+    compose::{ModalPlacement, PlacementEdge, prelude::*},
     input::{EventPhase, InputEvent, Key, PointerButton},
     reactive::Signal,
+    scene::{BoxShadow, Color, Transform},
+    semantics::Role,
 };
-use zgx_components::{PaletteCommand, command_palette};
 use zgx_desktop::{Application, WindowOptions};
 
 /// `…/RidgeNext/layout.json` under APPDATA, temp as the fallback (§3.6
@@ -86,6 +87,50 @@ fn load_settings() -> (Settings, Option<String>) {
     }
 }
 
+/// `…/RidgeNext/themes/*.json` — the design-system §2.1 user theme files.
+fn themes_dir() -> PathBuf {
+    std::env::var_os("APPDATA")
+        .map(PathBuf::from)
+        .map(|dir| dir.join("RidgeNext").join("themes"))
+        .unwrap_or_else(|| std::env::temp_dir().join("ridge-next-themes"))
+}
+
+/// Load every `*.json` in the themes directory (design-system §2.1). A
+/// missing directory is a normal first run; every corrupt or unknown-version
+/// file is surfaced as a note with its raw byte count — never silently
+/// replaced (the same honesty as `Settings::load`).
+fn load_user_themes() -> (Vec<ThemeEntry>, Vec<String>) {
+    let dir = themes_dir();
+    let read = match std::fs::read_dir(&dir) {
+        Ok(read) => read,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return (Vec::new(), Vec::new());
+        }
+        Err(error) => return (Vec::new(), vec![format!("主题目录读取失败：{error}")]),
+    };
+    let mut paths: Vec<PathBuf> = read
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().is_some_and(|ext| ext == "json"))
+        .collect();
+    paths.sort();
+    let mut themes = Vec::new();
+    let mut notes = Vec::new();
+    for path in paths {
+        let name =
+            path.file_name().map(|name| name.to_string_lossy().to_string()).unwrap_or_default();
+        match std::fs::read(&path) {
+            Ok(raw) => {
+                let (parsed, file_notes) = ThemeDocument::load(&raw);
+                notes.extend(file_notes.into_iter().map(|note| format!("{name}：{note}")));
+                themes.extend(parsed);
+            }
+            Err(error) => notes.push(format!("{name}：主题读取失败：{error}")),
+        }
+    }
+    (themes, notes)
+}
+
 /// Read a file for the view tabs with a size cap and honest failure text —
 /// never a blank surface (§4.4).
 fn file_text(path: &str) -> String {
@@ -120,14 +165,34 @@ fn build(cx: &mut zgx_desktop::WindowContext) {
     let (loaded, recovery) = load_structure();
     let window_width = cx.window_info.bounds.with_untracked(|bounds| bounds.size.0.max(640)) as f32;
     let (loaded_settings, settings_note) = load_settings();
+    // design-system §2 (CHG-037/038): register `ridge-dark` plus every valid
+    // `themes/*.json` entry with zgx so built-in controls (menus, inputs,
+    // palette) follow the active theme; corrupt/unknown-version files are
+    // surfaced into the status line, never silently dropped.
+    let (user_themes, theme_notes) = load_user_themes();
+    let themes = zgx::theme::Themes::of(&cx.ui.runtime);
+    let theme_entries: Rc<HashMap<String, ThemeEntry>> =
+        Rc::new(user_themes.into_iter().map(|entry| (entry.id.clone(), entry)).collect());
+    let active_theme_id = loaded_settings
+        .theme
+        .clone()
+        .filter(|id| id == "ridge-dark" || theme_entries.contains_key(id))
+        .unwrap_or_else(|| "ridge-dark".to_string());
+    let theme_list: Vec<(String, String)> =
+        std::iter::once(("ridge-dark".to_string(), "Ridge Dark".to_string()))
+            .chain(theme_entries.values().map(|entry| (entry.id.clone(), entry.label.clone())))
+            .collect();
+    for (id, _) in &theme_list {
+        register_ridge_theme(
+            &themes,
+            id,
+            theme_entries.get(id),
+            loaded_settings.font_family.as_deref(),
+        );
+    }
     // The splash is skipped entirely under the system reduced-motion
     // preference (design-system §5: instant, never omitted content).
     let reduced_motion = {
-        let themes = zgx::theme::Themes::of(&cx.ui.runtime);
-        // design-system §2 theme bridge (CHG-037): zgx built-in controls
-        // (menus, inputs, palette) take their tokens from the theme built out
-        // of the ridge-ui token mirror.
-        register_ridge_theme(&themes, loaded_settings.font_family.as_deref());
         // Built-in zgx controls (button, text_input, menus) paint their focus
         // ring with the zgx theme token `focus.ring`; point it at design-system
         // `color.accent.default` so their ring hue matches our 2px accent ring
@@ -147,7 +212,17 @@ fn build(cx: &mut zgx_desktop::WindowContext) {
                 255,
             )),
         )]);
+        // The winning theme is applied last (registering each one sets it).
+        if let Err(err) = themes.set(&active_theme_id) {
+            println!("THEME {active_theme_id} failed: {err:?}");
+        }
         themes.system_preferences().reduced_motion
+    };
+    // CHG-040: the overlay transitions read the same system preference live
+    // at every open/close (§5), so a preference change mid-session is honored.
+    let reduced_live = {
+        let themes = themes.clone();
+        Rc::new(move || themes.system_preferences().reduced_motion)
     };
 
     let runtime = cx.ui.runtime.clone();
@@ -171,6 +246,24 @@ fn build(cx: &mut zgx_desktop::WindowContext) {
     let commune_placed = ui.signal(loaded.commune_panel.placement.is_some());
     let communion_visible = ui.signal(loaded.communion_panel.visible);
     let communion_placed = ui.signal(loaded.communion_panel.placement.is_some());
+    // §5 (CHG-040): the singleton panels appear and disappear with a short
+    // task-driven fade/slide. The `_visible` signals above stay the
+    // persistence source (gather/apply); the transitions own mounting and
+    // animate — restored layout starts completed, no startup animation.
+    let commune_fade = crate::panes::Transition::new(
+        ui.signal(loaded.commune_panel.visible),
+        ui.signal(0f32),
+        cx.tasks.clone(),
+        reduced_live.clone(),
+        (-crate::panes::TRANSITION_SLIDE_PANEL_PX, 0.),
+    );
+    let communion_fade = crate::panes::Transition::new(
+        ui.signal(loaded.communion_panel.visible),
+        ui.signal(0f32),
+        cx.tasks.clone(),
+        reduced_live.clone(),
+        (-crate::panes::TRANSITION_SLIDE_PANEL_PX, 0.),
+    );
     let member_tab = ui.signal(true);
     let history_mode = ui.signal(loaded.history_mode);
     // The left-column stack divider when both panels are visible.
@@ -180,8 +273,16 @@ fn build(cx: &mut zgx_desktop::WindowContext) {
     let ws_open = ui.signal(false);
     let renaming = ui.signal(false);
     let rename_name = ui.signal(String::from("未命名工作区"));
-    let status =
-        ui.signal([recovery, settings_note].into_iter().flatten().collect::<Vec<_>>().join("；"));
+    let theme_note = theme_notes.join("；");
+    let status = ui.signal(
+        [recovery, settings_note]
+            .into_iter()
+            .flatten()
+            .chain(theme_notes)
+            .collect::<Vec<_>>()
+            .join("；"),
+    );
+    let active_theme = ui.signal(active_theme_id);
 
     // §4.3 settings bound live; saved next to the layout on close.
     let font_size = ui.signal(loaded_settings.font_size.to_string());
@@ -205,7 +306,15 @@ fn build(cx: &mut zgx_desktop::WindowContext) {
     // §3.8 remote slide-over state (session-scoped; persistence lands with
     // the gateway service).
     let remote_state = RemoteState {
-        open: ui.signal(false),
+        // §3.8 slide-over, §5 (CHG-040): mounts at once, fades and slides in
+        // from the right, fades out before unmounting (instant reduced-motion).
+        fade: crate::panes::Transition::new(
+            ui.signal(false),
+            ui.signal(0f32),
+            cx.tasks.clone(),
+            reduced_live.clone(),
+            (crate::panes::TRANSITION_SLIDE_REMOTE_PX, 0.),
+        ),
         accept: ui.signal(false),
         address: ui.signal(String::new()),
         totp: ui.signal(String::new()),
@@ -242,6 +351,28 @@ fn build(cx: &mut zgx_desktop::WindowContext) {
 
     let terminals: Terminals = Rc::new(RefCell::new(HashMap::new()));
     let term_seq = Rc::new(RefCell::new(1u32));
+
+    // Theme switch (design-system §2.1, CHG-038): re-register with zgx so
+    // built-in controls follow, and repaint every live terminal session.
+    let switch_theme = {
+        let themes = themes.clone();
+        let terminals = terminals.clone();
+        let active_theme = active_theme.clone();
+        let font_family = font_family.clone();
+        let theme_entries = theme_entries.clone();
+        Rc::new(move |id: String| {
+            let fonts = font_family.with_untracked(|value| value.clone());
+            let fonts = fonts.trim();
+            let fonts = if fonts.is_empty() { None } else { Some(fonts.to_string()) };
+            let entry = theme_entries.get(&id);
+            register_ridge_theme(&themes, &id, entry, fonts.as_deref());
+            let colors = crate::panes::terminal_colors_for(entry);
+            for session in terminals.borrow().values() {
+                session.term.set_colors(colors);
+            }
+            active_theme.set(id);
+        })
+    };
 
     // Structure fields the shell does not edit yet — carried through save.
     let dock = loaded.dock.clone();
@@ -320,6 +451,8 @@ fn build(cx: &mut zgx_desktop::WindowContext) {
         let communion_visible = communion_visible.clone();
         let communion_placed = communion_placed.clone();
         let history_mode = history_mode.clone();
+        let commune_fade = commune_fade.clone();
+        let communion_fade = communion_fade.clone();
         Rc::new(move |state: &LayoutState| {
             pane1_tabs.set(state.panes.first().map(tabs_of).unwrap_or_default());
             pane1_selected
@@ -334,6 +467,18 @@ fn build(cx: &mut zgx_desktop::WindowContext) {
             communion_visible.set(state.communion_panel.visible);
             communion_placed.set(state.communion_panel.placement.is_some());
             history_mode.set(state.history_mode);
+            // The transitions follow the restored visibility (CHG-040): a
+            // workspace switch re-runs the appear, or fades the panel out.
+            if state.commune_panel.visible {
+                commune_fade.open();
+            } else {
+                commune_fade.close();
+            }
+            if state.communion_panel.visible {
+                communion_fade.open();
+            } else {
+                communion_fade.close();
+            }
         })
     };
 
@@ -544,6 +689,13 @@ fn build(cx: &mut zgx_desktop::WindowContext) {
         default_cwd: default_cwd.clone(),
         window_bounds,
         history_mode: history_mode.clone(),
+        theme: views::ThemeSlots {
+            active: active_theme.clone(),
+            list: theme_list,
+            on_switch: switch_theme,
+            note: theme_note,
+        },
+        theme_entries: theme_entries.clone(),
     };
 
     let new_terminal = {
@@ -625,10 +777,14 @@ fn build(cx: &mut zgx_desktop::WindowContext) {
     let toggle_commune = {
         let visible = commune_visible.clone();
         let placed = commune_placed.clone();
+        let fade = commune_fade.clone();
         Rc::new(move || {
             let showing = visible.with_untracked(|v| *v);
             if !showing {
                 placed.set(true);
+                fade.open();
+            } else {
+                fade.close();
             }
             visible.set(!showing);
         })
@@ -636,17 +792,21 @@ fn build(cx: &mut zgx_desktop::WindowContext) {
     let toggle_communion = {
         let visible = communion_visible.clone();
         let placed = communion_placed.clone();
+        let fade = communion_fade.clone();
         Rc::new(move || {
             let showing = visible.with_untracked(|v| *v);
             if !showing {
                 placed.set(true);
+                fade.open();
+            } else {
+                fade.close();
             }
             visible.set(!showing);
         })
     };
 
     // ---- palette --------------------------------------------------------
-    let commands = vec![
+    let commands = Rc::new(vec![
         PaletteCommand::new("settings", "设置").shortcut("Ctrl+,"),
         PaletteCommand::new("split-right", "在右侧分割").shortcut("Ctrl+\\"),
         PaletteCommand::new("split-down", "在下侧分割"),
@@ -659,7 +819,7 @@ fn build(cx: &mut zgx_desktop::WindowContext) {
         PaletteCommand::new("toggle-communion", "切换 Communion 面板"),
         PaletteCommand::new("open-member-pane", "成员独立 pane"),
         PaletteCommand::new("open-history-pane", "历史独立 pane"),
-    ];
+    ]);
     // One action set shared by the palette and the native menu (§3.1:
     // keyboard / palette / native menu are three routes to one source).
     let handle_cmd: Rc<dyn Fn(&str)> = Rc::new({
@@ -704,10 +864,10 @@ fn build(cx: &mut zgx_desktop::WindowContext) {
             _ => {}
         }
     });
-    let run = {
+    let run: Rc<dyn Fn(&str)> = Rc::new({
         let handle = handle_cmd.clone();
         move |id: &str| handle(id)
-    };
+    });
 
     // ---- header --------------------------------------------------------
     let header = {
@@ -753,14 +913,14 @@ fn build(cx: &mut zgx_desktop::WindowContext) {
                     let remote_state = remote_state.clone();
                     move || {
                         remote_state.accept.set(false);
-                        remote_state.open.set(true);
+                        remote_state.fade.open();
                     }
                 }),
                 Rc::new({
                     let remote_state = remote_state.clone();
                     move || {
                         remote_state.accept.set(true);
-                        remote_state.open.set(true);
+                        remote_state.fade.open();
                     }
                 }),
                 open_settings.clone(),
@@ -852,13 +1012,18 @@ fn build(cx: &mut zgx_desktop::WindowContext) {
     // ---- body: commune singleton panel (left column) over the editor -----
     let body = switch(
         {
-            let commune_visible = commune_visible.clone();
-            let communion_visible = communion_visible.clone();
-            move || (commune_visible.get(), communion_visible.get())
+            // CHG-040: the switch keys on the transitions' mount signals, so
+            // a closing panel stays laid out through its fade-out and an
+            // opening one is mounted before its fade-in starts.
+            let commune_mounted = commune_fade.mounted();
+            let communion_mounted = communion_fade.mounted();
+            move || (commune_mounted.get(), communion_mounted.get())
         },
         {
             let panel_width = panel_width.clone();
             let commune_height = commune_height.clone();
+            let commune_fade = commune_fade.clone();
+            let communion_fade = communion_fade.clone();
             let pane1_tabs = pane1_tabs.clone();
             let pane1_selected = pane1_selected.clone();
             let pane2_tabs = pane2_tabs.clone();
@@ -953,10 +1118,11 @@ fn build(cx: &mut zgx_desktop::WindowContext) {
                 // composition is recorded in the roadmap).
                 let left = match (show_commune, show_communion) {
                     (false, false) => None,
-                    (true, false) => {
-                        Some(panels::commune_panel_view(member_tab.clone(), history_mode.clone()))
-                    }
-                    (false, true) => Some(panels::communion_panel_view()),
+                    (true, false) => Some(commune_fade.wrap(panels::commune_panel_view(
+                        member_tab.clone(),
+                        history_mode.clone(),
+                    ))),
+                    (false, true) => Some(communion_fade.wrap(panels::communion_panel_view())),
                     (true, true) => Some(split(
                         commune_height.clone(),
                         SplitOptions {
@@ -966,8 +1132,11 @@ fn build(cx: &mut zgx_desktop::WindowContext) {
                             label: Some("面板高度".to_string()),
                             ..Default::default()
                         },
-                        panels::commune_panel_view(member_tab.clone(), history_mode.clone()),
-                        panels::communion_panel_view(),
+                        commune_fade.wrap(panels::commune_panel_view(
+                            member_tab.clone(),
+                            history_mode.clone(),
+                        )),
+                        communion_fade.wrap(panels::communion_panel_view()),
                     )),
                 };
                 match left {
@@ -997,7 +1166,7 @@ fn build(cx: &mut zgx_desktop::WindowContext) {
         .bg(rgb(crate::panes::tok_rgb(tok::color::BG_CANVAS)))
         .child(header)
         .child(body.grow().w_full().flex_basis(0.))
-        .child(command_palette(palette_open.clone(), move || commands.clone(), run))
+        .child(command_palette(palette_open.clone(), commands.clone(), run, reduced_live.clone()))
         .child(switch(
             {
                 let splash_done = splash_done.clone();
@@ -1015,15 +1184,16 @@ fn build(cx: &mut zgx_desktop::WindowContext) {
             let palette_open = palette_open.clone();
             let open_settings = open_settings.clone();
             let run_split = run_split.clone();
-            let remote_open = remote_state.open.clone();
+            let remote_fade = remote_state.fade.clone();
             move |cx| {
                 // Escape closes the remote slide-over first (§3.8); the
-                // workspace view underneath never changes.
+                // workspace view underneath never changes. The fade-out runs
+                // its `motion.fast` course before the slide-over unmounts.
                 if cx.phase == EventPhase::Bubble
                     && let InputEvent::KeyDown { key: Key::Escape, .. } = &cx.event
-                    && remote_open.get()
+                    && remote_fade.is_open()
                 {
-                    remote_open.set(false);
+                    remote_fade.close();
                     cx.prevent_default();
                 }
                 // The palette chord is global: handled in the capture phase so
@@ -1139,6 +1309,7 @@ fn build(cx: &mut zgx_desktop::WindowContext) {
         let font_family = font_family.clone();
         let default_shell = default_shell.clone();
         let default_cwd = default_cwd.clone();
+        let active_theme = active_theme.clone();
         cx.on_closed(move || {
             let state = gather();
             let bytes = layout::save(&state);
@@ -1163,6 +1334,9 @@ fn build(cx: &mut zgx_desktop::WindowContext) {
             settings.font_family = optional(&font_family);
             settings.default_shell = optional(&default_shell);
             settings.default_cwd = optional(&default_cwd);
+            let theme = active_theme.with_untracked(|value| value.clone());
+            settings.theme =
+                if theme.is_empty() || theme == "ridge-dark" { None } else { Some(theme) };
             let target = settings_path();
             if let Some(parent) = target.parent() {
                 let _ = std::fs::create_dir_all(parent);
@@ -1189,56 +1363,531 @@ fn build(cx: &mut zgx_desktop::WindowContext) {
     }
 }
 
-/// Build the zgx theme from the ridge-ui token mirror (design-system §1)
-/// and make it current (CHG-037). zgx's built-in controls render from these
-/// tokens, so the palette, menus and fields follow the same palette as the
-/// app's own views.
-fn register_ridge_theme(themes: &zgx::theme::Themes, font_family: Option<&str>) {
+// ---- command palette (design-system §7.5, CHG-039) ------------------------
+
+/// A command the palette lists: its id (what `run` is given), its title and
+/// the keys that run it.
+///
+/// The palette is built in the app rather than taken from
+/// `zgx_components::command_palette`, which exposes no style or token entry
+/// (CHG-039 R-001, decision D3=3A): the panel has to carry this app's glass
+/// spec, and only a panel built here can.
+#[derive(Clone, Debug, PartialEq)]
+struct PaletteCommand {
+    /// What `run` is given.
+    id: String,
+    /// What it shows, and what typing matches.
+    title: String,
+    /// The keys that run it, shown at its end ("Ctrl+,").
+    shortcut: Option<String>,
+}
+
+impl PaletteCommand {
+    /// A command titled `title`.
+    fn new(id: impl Into<String>, title: impl Into<String>) -> Self {
+        Self { id: id.into(), title: title.into(), shortcut: None }
+    }
+
+    /// With the keys that run it.
+    fn shortcut(mut self, keys: impl Into<String>) -> Self {
+        self.shortcut = Some(keys.into());
+        self
+    }
+}
+
+/// How many rows show at once, and how tall a row is: nine rows on the
+/// density scale's row height (design-system §1.7, CHG-039 R-002).
+const PALETTE_ROWS: usize = 9;
+const PALETTE_ROW: f32 = tok::density::ROW_HEIGHT as f32;
+/// The pointer is over no row.
+const NO_ROW: usize = usize::MAX;
+
+/// How well `query` matches `candidate`: its letters in order (any case),
+/// each scoring more at a word's start or right after the last match, the
+/// shorter candidate ranking first among equals — and the candidate's
+/// character positions that matched, which the row then highlights with
+/// `color.accent` (design-system §7.5). `None` if they aren't all there; an
+/// empty query matches everything with nothing highlighted. The ranking is
+/// the one the previous palette shipped with, so the rewrite changes how it
+/// looks, not what it finds.
+fn fuzzy_match(query: &str, candidate: &str) -> Option<(i32, Vec<usize>)> {
+    let query: Vec<char> =
+        query.chars().flat_map(char::to_lowercase).filter(|c| !c.is_whitespace()).collect();
+    if query.is_empty() {
+        return Some((0, Vec::new()));
+    }
+    let chars: Vec<char> = candidate.chars().collect();
+    let mut score = 0;
+    let mut at = 0;
+    let mut last: Option<usize> = None;
+    let mut hits = Vec::new();
+    for (i, c) in chars.iter().enumerate() {
+        if at == query.len() {
+            break;
+        }
+        if c.to_lowercase().next() != Some(query[at]) {
+            continue;
+        }
+        let start = i == 0
+            || !chars[i - 1].is_alphanumeric()
+            || (c.is_uppercase() && chars[i - 1].is_lowercase());
+        score += 1;
+        if start {
+            score += 8;
+        }
+        // Runs count most: "save" in "Save All" over "Stash Away Valid Edits".
+        if last.is_some_and(|l| l + 1 == i) {
+            score += 10;
+        }
+        last = Some(i);
+        hits.push(i);
+        at += 1;
+    }
+    (at == query.len()).then(|| (score * 100 - chars.len() as i32, hits))
+}
+
+/// The title split into runs of matched and unmatched characters: a matched
+/// run is `color.accent` text on a `color.accent.subtle` chip, the rest
+/// plain (design-system §7.5, CHG-039 R-003). `hits` are the ascending
+/// character positions [`fuzzy_match`] reported.
+fn title_spans(title: &str, hits: &[usize]) -> Vec<TextSpan> {
+    let styled = |text: &str, matched: bool| {
+        let span = text_span(text);
+        if matched {
+            span.text_color(rgb(crate::panes::tok_rgb(tok::color::ACCENT_DEFAULT)))
+                .background(rgba(crate::panes::tok_rgba(tok::color::ACCENT_SUBTLE, 1.0)))
+                .padding(1., 0.)
+                .radius(2.)
+        } else {
+            span
+        }
+    };
+    let mut spans = Vec::new();
+    let mut run = String::new();
+    let mut matched: Option<bool> = None;
+    for (at, character) in title.chars().enumerate() {
+        let hit = hits.binary_search(&at).is_ok();
+        if matched != Some(hit) && !run.is_empty() {
+            spans.push(styled(&run, matched.unwrap_or(false)));
+            run.clear();
+        }
+        matched = Some(hit);
+        run.push(character);
+    }
+    if !run.is_empty() {
+        spans.push(styled(&run, matched.unwrap_or(false)));
+    }
+    spans
+}
+
+/// The command palette (design-system §7.5, CHG-039): a zgx `modal`, so the
+/// scrim (`color.overlay.scrim`), the focus trap, Escape and the backdrop
+/// click come from the engine, while the panel carries this app's glass —
+/// blur-lg over `color.bg.surface` at `material.surface.opacity`, the
+/// material edge with its inset highlight, exactly one `material.shadow`,
+/// padding on the space scale, a 28px field, and rows whose hit is
+/// `color.accent.subtle` + `color.accent` and whose hover is `state.hover`.
+/// It opens with nothing typed, keeps the best match highlighted, and Enter
+/// runs it after the palette has closed.
+fn command_palette(
+    open: Signal<bool>,
+    commands: Rc<Vec<PaletteCommand>>,
+    run: Rc<dyn Fn(&str)>,
+    reduced: Rc<dyn Fn() -> bool>,
+) -> View {
+    component(move |cx| {
+        let runtime = cx.runtime();
+        // CHG-040 (§5): the entrance is a short task-driven fade/slide — the
+        // splash's pattern, zgx having no transition API. The engine's modal
+        // unmounts the instant `open` flips back (zgx exposes no exit hook),
+        // so the disappear stays instant; recorded as a known limitation in
+        // CHG-040. Reduced-motion completes the entrance at once.
+        let appear = cx.state(0f32);
+        let ticket = Rc::new(std::cell::Cell::new(0u32));
+        {
+            let (open, appear, ticket, reduced) =
+                (open.clone(), appear.clone(), ticket.clone(), reduced.clone());
+            let tasks = cx.tasks();
+            cx.retain(runtime.effect(move || {
+                if !open.get() {
+                    return;
+                }
+                let my = ticket.get() + 1;
+                ticket.set(my);
+                if (reduced)() {
+                    appear.set(1.);
+                    return;
+                }
+                appear.set(0.);
+                let progress = appear.clone();
+                let ticket = ticket.clone();
+                tasks.spawn(async move {
+                    let start = std::time::Instant::now();
+                    let ms = tok::motion::DURATION_BASE_MS as f32;
+                    loop {
+                        zgx::timer::sleep(Duration::from_millis(16)).await;
+                        if ticket.get() != my {
+                            return;
+                        }
+                        let t = (start.elapsed().as_secs_f32() * 1000. / ms).min(1.);
+                        progress.set(crate::panes::ease_standard(t));
+                        if t >= 1. {
+                            break;
+                        }
+                    }
+                });
+            }));
+        }
+        let query = cx.state(String::new());
+        let highlight = runtime.signal(0usize);
+        let hovered = runtime.signal(NO_ROW);
+        let offset = runtime.signal(0_f32);
+        // What matches, best first — only while open, so a closed palette
+        // rebuilds its list from nothing the next time it opens.
+        let matches = {
+            let (query, commands, open) = (query.clone(), commands.clone(), open.clone());
+            let shown = runtime.signal(Vec::<PaletteCommand>::new());
+            let out = shown.clone();
+            cx.retain(runtime.effect(move || {
+                if !open.get() {
+                    return;
+                }
+                let current = query.get();
+                let mut scored: Vec<(i32, PaletteCommand)> = commands
+                    .iter()
+                    .filter_map(|command| {
+                        fuzzy_match(&current, &command.title)
+                            .map(|(score, _)| (score, command.clone()))
+                    })
+                    .collect();
+                scored.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
+                out.set(scored.into_iter().map(|(_, command)| command).collect());
+            }));
+            shown
+        };
+        // A new query or opening: the best match highlighted, at the top.
+        {
+            let (matches, highlight, hovered, offset) =
+                (matches.clone(), highlight.clone(), hovered.clone(), offset.clone());
+            cx.retain(runtime.effect(move || {
+                matches.with(|_| ());
+                highlight.set(0);
+                hovered.set(NO_ROW);
+                offset.set(0.);
+            }));
+        }
+        // Opening starts from nothing typed.
+        {
+            let (open, query) = (open.clone(), query.clone());
+            cx.retain(runtime.effect(move || {
+                if open.get() {
+                    query.set(String::new());
+                }
+            }));
+        }
+        let execute = {
+            let (matches, open, run) = (matches.clone(), open.clone(), run.clone());
+            Rc::new(move |at: usize| {
+                let Some(command) = matches.with_untracked(|m| m.get(at).cloned()) else {
+                    return;
+                };
+                open.set(false);
+                run(&command.id);
+            })
+        };
+        let visible = PALETTE_ROWS as f32;
+        let field = {
+            let (matches, highlight, execute, offset) =
+                (matches.clone(), highlight.clone(), execute.clone(), offset.clone());
+            text_input("命令", query.clone())
+                .role(Role::ComboBox)
+                .placeholder("输入命令…")
+                .id("palette-input")
+                .w_full()
+                .h(tok::density::CONTROL_HEIGHT as f32)
+                .on_event(move |cx| {
+                    if cx.phase == EventPhase::Bubble {
+                        return;
+                    }
+                    let InputEvent::KeyDown { key, .. } = &cx.event else {
+                        return;
+                    };
+                    let n = matches.with_untracked(Vec::len);
+                    let at = highlight.with_untracked(|h| *h);
+                    let next = match key {
+                        Key::ArrowDown if n > 0 => (at + 1) % n,
+                        Key::ArrowUp if n > 0 => (at + n - 1) % n,
+                        Key::PageDown if n > 0 => (at + 8).min(n - 1),
+                        Key::PageUp => at.saturating_sub(8),
+                        Key::Enter => {
+                            execute(at);
+                            cx.prevent_default();
+                            cx.stop_propagation();
+                            return;
+                        }
+                        _ => return,
+                    };
+                    highlight.set(next);
+                    // Kept in the list's view.
+                    let top = next as f32 * PALETTE_ROW;
+                    let now = offset.with_untracked(|o| *o);
+                    let height = visible * PALETTE_ROW;
+                    if top < now {
+                        offset.set(top);
+                    } else if top + PALETTE_ROW > now + height {
+                        offset.set(top + PALETTE_ROW - height);
+                    }
+                    cx.prevent_default();
+                    cx.stop_propagation();
+                })
+        };
+        let row_view = {
+            let (matches, highlight, hovered, execute, query) = (
+                matches.clone(),
+                highlight.clone(),
+                hovered.clone(),
+                execute.clone(),
+                query.clone(),
+            );
+            move |index: Signal<usize>, _: String, _: &mut Context| {
+                let item = {
+                    let (matches, index) = (matches.clone(), index.clone());
+                    move || matches.with(|m| m.get(index.get()).cloned())
+                };
+                row()
+                    .role(Role::ListBoxOption)
+                    .selected_when({
+                        let (selected, at) = (highlight.clone(), index.clone());
+                        move || selected.get() == at.get()
+                    })
+                    .h(PALETTE_ROW)
+                    .px(tok::space::S5 as f32)
+                    .gap(tok::space::S4 as f32)
+                    .items_center()
+                    .rounded(tok::radius::MD as f32)
+                    .reactive_style({
+                        let (selected, hover, at) =
+                            (highlight.clone(), hovered.clone(), index.clone());
+                        move || {
+                            let at = at.get();
+                            if selected.get() == at {
+                                // The hit row (R-003): `color.accent.subtle`.
+                                Styles::new().bg(rgba(crate::panes::tok_rgba(
+                                    tok::color::ACCENT_SUBTLE,
+                                    1.0,
+                                )))
+                            } else if hover.get() == at {
+                                Styles::new()
+                                    .bg(rgba(crate::panes::tok_rgb_alpha(tok::state::HOVER)))
+                            } else {
+                                Styles::new().bg(rgba(0x00000000))
+                            }
+                        }
+                    })
+                    .on_event({
+                        let (hover, at, execute) =
+                            (hovered.clone(), index.clone(), execute.clone());
+                        move |cx| {
+                            if cx.phase == EventPhase::Capture {
+                                return;
+                            }
+                            match cx.event {
+                                InputEvent::PointerDown { .. } => {
+                                    cx.prevent_default();
+                                    cx.stop_propagation();
+                                    execute(at.get());
+                                }
+                                InputEvent::PointerMove { .. }
+                                    if hover.with_untracked(|h| *h) != at.get() =>
+                                {
+                                    hover.set(at.get());
+                                }
+                                InputEvent::PointerLeave
+                                    if hover.with_untracked(|h| *h) != NO_ROW =>
+                                {
+                                    hover.set(NO_ROW);
+                                }
+                                _ => {}
+                            }
+                        }
+                    })
+                    .child(
+                        rich_text_signal({
+                            let (matches, query, index) =
+                                (matches.clone(), query.clone(), index.clone());
+                            move || {
+                                let Some(command) = matches.with(|m| m.get(index.get()).cloned())
+                                else {
+                                    return Vec::new();
+                                };
+                                let hits = query
+                                    .with(|q| fuzzy_match(q, &command.title).map(|(_, hits)| hits))
+                                    .unwrap_or_default();
+                                title_spans(&command.title, &hits)
+                            }
+                        })
+                        .grow()
+                        .truncate(),
+                    )
+                    .child(
+                        text_signal(move || item().and_then(|c| c.shortcut).unwrap_or_default())
+                            .text_color(rgb(crate::panes::tok_rgb(tok::color::FG_FAINT)))
+                            .text_size(tok::font::UI_SIZE_SM as f32),
+                    )
+            }
+        };
+        let (count, keys, height, empty) =
+            (matches.clone(), matches.clone(), matches.clone(), matches.clone());
+        let list = virtual_list(
+            offset,
+            PALETTE_ROW,
+            4,
+            move || count.with(Vec::len),
+            move |i| keys.with(|m| m.get(i).map(|c| c.id.clone()).unwrap_or_default()),
+            row_view,
+        )
+        .role(Role::ListBox)
+        .w_full()
+        // The global scrollbar spec (§7.5, CHG-040).
+        .scrollbar_style(crate::panes::scrollbar_style())
+        .reactive_style(move || {
+            Styles::new().h((height.with(Vec::len) as f32).min(visible) * PALETTE_ROW)
+        });
+        let empty_state = switch(
+            move || empty.with(Vec::is_empty),
+            |none: bool, _cx: &mut Context| {
+                if none {
+                    text("无匹配命令")
+                        .p(tok::space::S4 as f32)
+                        .text_color(rgb(crate::panes::tok_rgb(tok::color::FG_MUTED)))
+                } else {
+                    div()
+                }
+            },
+        );
+        modal("命令面板", open.clone())
+            .modal_placement(ModalPlacement {
+                x: PlacementEdge::Center,
+                y: PlacementEdge::Start,
+                insets: [80., 16., 16., 16.],
+            })
+            .w(560.)
+            .p(tok::space::S8 as f32)
+            .gap(tok::space::S4 as f32)
+            .rounded(tok::radius::MD as f32)
+            .bg(rgba(crate::panes::tok_rgba(
+                tok::color::BG_SURFACE,
+                tok::material::SURFACE_OPACITY,
+            )))
+            .backdrop_blur(tok::material::BLUR_LG_PX as f32)
+            .border(1.)
+            .border_color(rgba(crate::panes::tok_rgb_alpha(tok::material::EDGE)))
+            // One `material.shadow` for the float: `0 24px 70px rgba(0,0,0,.5)`
+            // — CSS's blur radius is twice the Gaussian sigma drawn here.
+            .shadow(BoxShadow {
+                color: Color(0, 0, 0, 128),
+                offset: Transform { x: 0., y: 24. },
+                blur_radius: 35.,
+                spread: 0.,
+            })
+            // The glass inset highlight along the top edge (design-system §1.11).
+            .inset_shadows([BoxShadow {
+                color: Color(255, 255, 255, 26),
+                offset: Transform { x: 0., y: 1. },
+                blur_radius: 0.,
+                spread: 0.,
+            }])
+            .child(field)
+            .child(list)
+            .child(empty_state)
+            // The entrance fade/slide (§5, CHG-040): opacity plus a small
+            // drop from above — a compositor-only change, no relayout.
+            .reactive_style({
+                let appear = appear.clone();
+                move || {
+                    let p = appear.get().clamp(0., 1.);
+                    Styles::new()
+                        .opacity(p)
+                        .translate(0., -crate::panes::TRANSITION_SLIDE_PANEL_PX * (1. - p))
+                }
+            })
+    })
+}
+
+/// Build the zgx theme for `id` from the ridge-ui token mirror (design-system
+/// §1), overlayed by a user theme's `colors` when one is given (CHG-038), and
+/// make it current. zgx's built-in controls render from these tokens, so the
+/// palette, menus and fields follow the same palette as the app's own views.
+fn register_ridge_theme(
+    themes: &zgx::theme::Themes,
+    id: &str,
+    entry: Option<&ThemeEntry>,
+    font_family: Option<&str>,
+) {
     use zgx::theme::{Theme, ThemeKind, tok as t};
 
-    let mut theme = Theme::new("ridge-dark", ThemeKind::Dark);
+    let pick = |name: &str, fallback: &str| -> String {
+        entry
+            .and_then(|theme| theme.colors.get(name))
+            .cloned()
+            .unwrap_or_else(|| fallback.to_string())
+    };
+    let kind = match entry.map(|theme| theme.kind) {
+        Some(RidgeThemeKind::Light) => ThemeKind::Light,
+        _ => ThemeKind::Dark,
+    };
+    let mut theme = Theme::new(id, kind);
     let colors = [
-        (t::BACKGROUND, tok::color::BG_CANVAS),
-        (t::SURFACE_SUNKEN, tok::color::BG_SUNKEN),
-        (t::SURFACE_BASE, tok::color::BG_PANEL),
-        (t::SURFACE_RAISED, tok::color::BG_SURFACE),
-        (t::SURFACE_OVERLAY, tok::color::BG_SURFACE),
-        (t::TEXT_PRIMARY, tok::color::FG_DEFAULT),
-        (t::TEXT_SECONDARY, tok::color::FG_MUTED),
-        (t::TEXT_TERTIARY, tok::color::FG_FAINT),
-        (t::TEXT_DISABLED, tok::color::FG_FAINT),
-        (t::BORDER, tok::color::BORDER_DEFAULT),
-        (t::BORDER_STRONG, tok::color::BORDER_STRONG),
-        (t::ACCENT, tok::color::ACCENT_DEFAULT),
-        (t::ACCENT_HOVER, tok::color::ACCENT_HOVER),
-        (t::ACCENT_TEXT, tok::color::FG_ON_ACCENT),
-        (t::DANGER, tok::color::STATUS_DANGER_FG),
-        (t::WARNING, tok::color::STATUS_WARNING_FG),
-        (t::SUCCESS, tok::color::STATUS_SUCCESS_FG),
-        (t::INFO, tok::color::STATUS_INFO_FG),
-        (t::SELECTION, tok::state::SELECTED),
-        (t::SELECTION_ITEM, tok::state::SELECTED),
-        (t::FOCUS_RING, tok::color::ACCENT_DEFAULT),
-        (t::HOVER, tok::state::HOVER),
-        (t::PRESSED, tok::state::ACTIVE),
+        (t::BACKGROUND, pick("color.bg.canvas", tok::color::BG_CANVAS)),
+        // The modal scrim behind the command palette (design-system §7.5:
+        // `color.overlay.scrim`), rather than zgx's built-in #00000082.
+        (t::BACKDROP, pick("color.overlay.scrim", tok::color::OVERLAY_SCRIM)),
+        (t::SURFACE_SUNKEN, pick("color.bg.sunken", tok::color::BG_SUNKEN)),
+        (t::SURFACE_BASE, pick("color.bg.panel", tok::color::BG_PANEL)),
+        (t::SURFACE_RAISED, pick("color.bg.surface", tok::color::BG_SURFACE)),
+        (t::SURFACE_OVERLAY, pick("color.bg.surface", tok::color::BG_SURFACE)),
+        (t::TEXT_PRIMARY, pick("color.fg.default", tok::color::FG_DEFAULT)),
+        (t::TEXT_SECONDARY, pick("color.fg.muted", tok::color::FG_MUTED)),
+        (t::TEXT_TERTIARY, pick("color.fg.faint", tok::color::FG_FAINT)),
+        (t::TEXT_DISABLED, pick("color.fg.faint", tok::color::FG_FAINT)),
+        (t::BORDER, pick("color.border.default", tok::color::BORDER_DEFAULT)),
+        (t::BORDER_STRONG, pick("color.border.strong", tok::color::BORDER_STRONG)),
+        (t::ACCENT, pick("color.accent.default", tok::color::ACCENT_DEFAULT)),
+        (t::ACCENT_HOVER, pick("color.accent.hover", tok::color::ACCENT_HOVER)),
+        (t::ACCENT_TEXT, pick("color.fg.on-accent", tok::color::FG_ON_ACCENT)),
+        (t::DANGER, pick("color.status.danger.fg", tok::color::STATUS_DANGER_FG)),
+        (t::WARNING, pick("color.status.warning.fg", tok::color::STATUS_WARNING_FG)),
+        (t::SUCCESS, pick("color.status.success.fg", tok::color::STATUS_SUCCESS_FG)),
+        (t::INFO, pick("color.status.info.fg", tok::color::STATUS_INFO_FG)),
+        (t::SELECTION, pick("state.selected", tok::state::SELECTED)),
+        (t::SELECTION_ITEM, pick("state.selected", tok::state::SELECTED)),
+        (t::FOCUS_RING, pick("color.accent.default", tok::color::ACCENT_DEFAULT)),
+        (t::HOVER, pick("state.hover", tok::state::HOVER)),
+        (t::PRESSED, pick("state.active", tok::state::ACTIVE)),
+        // The global scrollbar (§7.5, CHG-040): one app-wide spec, not a
+        // per-theme override, so every theme registers the baseline values
+        // (a user theme's `colors` may only name §1 tokens).
+        (t::SCROLLBAR_THUMB, tok::scrollbar::THUMB.to_string()),
+        (t::SCROLLBAR_THUMB_ACTIVE, tok::scrollbar::THUMB_ACTIVE.to_string()),
+        (t::SCROLLBAR_TRACK, tok::scrollbar::TRACK.to_string()),
     ];
-    for (id, value) in colors {
-        match theme.clone().with_expr(id, value) {
+    for (token, value) in &colors {
+        match theme.clone().with_expr(*token, value) {
             Ok(next) => theme = next,
-            Err(err) => println!("THEME token {id:?} skipped: {err:?}"),
+            Err(err) => println!("THEME token {token:?} skipped: {err:?}"),
         }
     }
     let mono =
         font_family.filter(|value| !value.trim().is_empty()).unwrap_or(tok::font::CODE_FAMILY);
-    for (id, value) in [(t::FONT_MONO, mono), (t::FONT_SANS, tok::font::UI_FAMILY)] {
-        match theme.clone().with_expr(id, value) {
+    for (token, value) in [(t::FONT_MONO, mono), (t::FONT_SANS, tok::font::UI_FAMILY)] {
+        match theme.clone().with_expr(token, value) {
             Ok(next) => theme = next,
-            Err(err) => println!("THEME token {id:?} skipped: {err:?}"),
+            Err(err) => println!("THEME token {token:?} skipped: {err:?}"),
         }
     }
     themes.register(theme);
-    if let Err(err) = themes.set("ridge-dark") {
-        println!("THEME ridge-dark failed: {err:?}");
+    if let Err(err) = themes.set(id) {
+        println!("THEME {id} failed: {err:?}");
     }
 }
 
@@ -1267,4 +1916,70 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             build(cx);
         })?;
     Ok(())
+}
+
+#[cfg(test)]
+mod palette_tests {
+    use super::*;
+
+    #[test]
+    fn an_empty_query_matches_everything_with_nothing_highlighted() {
+        assert_eq!(fuzzy_match("", "新建终端"), Some((0, Vec::new())));
+    }
+
+    #[test]
+    fn a_query_matches_in_order_and_reports_which_characters_hit() {
+        let (score, hits) = fuzzy_match("ca", "Command Palette").expect("both letters are there");
+        assert_eq!(hits, vec![0, 4], "the C of Command and the a of Palette");
+        assert!(score > 0);
+    }
+
+    #[test]
+    fn a_word_start_scores_above_the_same_letter_mid_word() {
+        let start = fuzzy_match("a", "a list").expect("the letter is there");
+        let mid = fuzzy_match("a", "Palette").expect("the letter is there");
+        assert!(
+            start.0 > mid.0,
+            "a word start ({start:?}) should beat the same letter mid-word ({mid:?})"
+        );
+    }
+
+    #[test]
+    fn a_shorter_title_ranks_first_among_equals() {
+        let short = fuzzy_match("ab", "ab").expect("both letters are there");
+        let long = fuzzy_match("ab", "abxyz").expect("both letters are there");
+        assert!(short.0 > long.0, "equal hits ({short:?}, {long:?}) rank by length");
+    }
+
+    #[test]
+    fn a_query_that_is_not_there_matches_nothing() {
+        assert_eq!(fuzzy_match("xyz", "新建终端"), None);
+    }
+
+    #[test]
+    fn cjk_titles_match_character_by_character() {
+        let (score, hits) = fuzzy_match("终端", "新建终端").expect("both characters are there");
+        assert_eq!(hits, vec![2, 3]);
+        assert!(score > 0, "a matched run scores above a lone match: {score}");
+    }
+
+    #[test]
+    fn the_highlighted_run_is_exactly_the_characters_the_query_matched() {
+        let (_, hits) = fuzzy_match("终端", "新建终端").expect("both characters are there");
+        let accent = rgb(crate::panes::tok_rgb(tok::color::ACCENT_DEFAULT));
+        let subtle = rgba(crate::panes::tok_rgba(tok::color::ACCENT_SUBTLE, 1.0));
+        assert_eq!(
+            title_spans("新建终端", &hits),
+            vec![
+                text_span("新建"),
+                text_span("终端").text_color(accent).background(subtle).padding(1., 0.).radius(2.),
+            ],
+            "R-003: a hit run is color.accent on a color.accent.subtle chip"
+        );
+    }
+
+    #[test]
+    fn a_title_with_no_hits_is_left_plain() {
+        assert_eq!(title_spans("新建终端", &[]), vec![text_span("新建终端")]);
+    }
 }
