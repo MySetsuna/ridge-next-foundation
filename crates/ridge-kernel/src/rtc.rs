@@ -8,9 +8,9 @@
 //! stack for the same DataChannel. str0m does no ICE gathering itself, so
 //! host candidates come from the bound UDP socket and server-reflexive
 //! candidates from a minimal STUN binding exchange against the §5.2
-//! ice-servers list. TURN relay allocation is not implemented: v1 cloud
-//! deploys no TURN (§5.2); if the list ever carries TURN entries they are
-//! reported via [`RtcHost::turn_unsupported`] instead of silently ignored.
+//! ice-servers list. CHG-076 adds TURN relay allocation: when the list
+//! carries TURN entries the host allocates a relay candidate and
+//! encapsulates str0m traffic to/from it in Send/Data indications.
 
 use std::collections::HashMap;
 use std::net::{SocketAddr, ToSocketAddrs, UdpSocket};
@@ -23,7 +23,7 @@ use str0m::{Candidate, Event, IceConnectionState, Input, Output, Rtc};
 use crate::bridge::TerminalBridge;
 use crate::cloud::IceServer;
 use crate::e2ee::{E2eeSession, Reassembler, Role, decode_pubkey_b64, fragment};
-use crate::signaling::{SignalMsg, answer_frame, e2ee_pubkey_frame, kick_frame};
+use crate::signaling::{SignalMsg, answer_frame, e2ee_pubkey_frame, ice_frame, kick_frame};
 
 /// Factory for the terminal bridge of a newly negotiated controller.
 /// Increment 5 mounts a real PTY session; tests use the memory bridge.
@@ -42,6 +42,9 @@ struct Peer {
     next_msg_id: u32,
     next_timeout: Instant,
     dead: Option<String>,
+    turn: Option<TurnAlloc>,
+    notes: Vec<String>,
+    udp_rx: u64,
 }
 
 impl Peer {
@@ -72,7 +75,15 @@ impl Peer {
         loop {
             match self.rtc.poll_output() {
                 Ok(Output::Transmit(t)) => {
-                    let _ = self.socket.send_to(&t.contents, t.destination);
+                    // CHG-076: packets sourced from the relay address go
+                    // through TURN encapsulation, everything else direct.
+                    if let Some(turn) = self.turn.as_mut()
+                        && t.source == turn.relay_addr
+                    {
+                        turn.send_data(&self.socket, t.destination, &t.contents);
+                    } else {
+                        let _ = self.socket.send_to(&t.contents, t.destination);
+                    }
                 }
                 Ok(Output::Timeout(t)) => {
                     self.next_timeout = t;
@@ -96,9 +107,12 @@ impl Peer {
                             return;
                         }
                     }
-                    Event::IceConnectionStateChange(IceConnectionState::Disconnected) => {
-                        self.dead = Some("ice disconnected".to_string());
-                        return;
+                    Event::IceConnectionStateChange(state) => {
+                        self.notes.push(format!("ICE 状态 {state:?}"));
+                        if state == IceConnectionState::Disconnected {
+                            self.dead = Some("ice disconnected".to_string());
+                            return;
+                        }
                     }
                     _ => {}
                 },
@@ -114,18 +128,41 @@ impl Peer {
         if self.dead.is_some() {
             return;
         }
+        if let Some(turn) = self.turn.as_mut() {
+            turn.maybe_refresh(&self.socket, now);
+        }
         // Inbound UDP.
-        let mut buf = [0u8; 2048];
+        let mut buf = [0u8; 4096];
         loop {
             match self.socket.recv_from(&mut buf) {
                 Ok((n, source)) => {
+                    // CHG-076: unwrap TURN Data indications; ignore STUN
+                    // responses (permission/refresh) from the TURN server.
+                    let (source, destination, payload): (SocketAddr, SocketAddr, Vec<u8>) =
+                        if let Some(turn) = self.turn.as_mut()
+                            && source == turn.server
+                        {
+                            match parse_turn_data(&buf[..n]) {
+                                Some((peer, data)) => {
+                                    turn.ensure_permission(&self.socket, peer);
+                                    (peer, turn.relay_addr, data)
+                                }
+                                None => continue,
+                            }
+                        } else {
+                            (source, self.local_addr, buf[..n].to_vec())
+                        };
+                    self.udp_rx += 1;
+                    if self.udp_rx == 1 {
+                        self.notes.push(format!("收到首个 UDP 包（来自 {source}）"));
+                    }
                     let input = Input::Receive(
                         now,
                         Receive {
                             proto: Protocol::Udp,
                             source,
-                            destination: self.local_addr,
-                            contents: (&buf[..n]).try_into().expect("datagram fits"),
+                            destination,
+                            contents: (&payload[..]).try_into().expect("datagram fits"),
                         },
                     );
                     if let Err(e) = self.rtc.handle_input(input) {
@@ -179,53 +216,86 @@ pub struct RtcHost {
     peers: HashMap<String, Peer>,
     ice_servers: Vec<IceServer>,
     bridge_factory: BridgeFactory,
+    /// Diagnostic notes (CHG-074) drained by the signaling loop into
+    /// on_note; never contains tokens or SDP bodies.
+    notes: Vec<String>,
 }
 
 impl RtcHost {
     pub fn new(ice_servers: Vec<IceServer>, bridge_factory: BridgeFactory) -> Self {
-        Self { peers: HashMap::new(), ice_servers, bridge_factory }
+        Self { peers: HashMap::new(), ice_servers, bridge_factory, notes: Vec::new() }
     }
 
     pub fn peer_count(&self) -> usize {
         self.peers.len()
     }
 
-    /// TURN entries present but relay allocation unimplemented (v1 cloud
-    /// deploys none, §5.2). Surfaced honestly instead of silently dropped.
-    pub fn turn_unsupported(&self) -> bool {
-        self.ice_servers
-            .iter()
-            .flat_map(|s| &s.urls)
-            .any(|u| u.starts_with("turn:") || u.starts_with("turns:"))
+    /// Drain diagnostic notes accumulated since the last call (CHG-074).
+    pub fn drain_notes(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.notes)
     }
 
     fn stun_servers(&self) -> Vec<String> {
-        self.ice_servers
-            .iter()
-            .flat_map(|s| &s.urls)
-            .filter(|u| u.starts_with("stun:"))
-            .cloned()
-            .collect()
+        // CHG-075: public STUN (Google) is unreachable from some networks,
+        // leaving only a private host candidate. The cloud TURN server
+        // (coturn) answers STUN binding on the same host:port, so derive a
+        // stun: fallback from every turn:/turns: URL (query stripped).
+        let mut servers: Vec<String> = Vec::new();
+        for url in self.ice_servers.iter().flat_map(|s| &s.urls) {
+            if url.starts_with("stun:") {
+                servers.push(url.clone());
+            } else if let Some(rest) =
+                url.strip_prefix("turn:").or_else(|| url.strip_prefix("turns:"))
+            {
+                let host_port = rest.split('?').next().unwrap_or(rest);
+                let derived = format!("stun:{host_port}");
+                if !servers.contains(&derived) {
+                    servers.push(derived);
+                }
+            }
+        }
+        servers
     }
 
     /// Feed one signaling message; returns outbound signaling frames (JSON
     /// text) to send back over the WS, cid-addressed per §5.3.
     pub fn handle_signal(&mut self, msg: &SignalMsg) -> Vec<String> {
         match msg {
-            SignalMsg::Offer { sdp, cid: Some(cid) } => match self.accept_offer(cid, sdp) {
-                Ok(frames) => frames,
-                Err(reason) => {
-                    self.remove_peer(cid, &reason);
-                    vec![kick_frame(cid)]
+            SignalMsg::Offer { sdp, cid: Some(cid) } => {
+                self.notes.push(format!("收到 offer（cid {cid}，sdp {} 字节）", sdp.len()));
+                match self.accept_offer(cid, sdp) {
+                    Ok(frames) => frames,
+                    Err(reason) => {
+                        self.notes.push(format!("offer 处理失败（cid {cid}）：{reason}"));
+                        self.remove_peer(cid, &reason);
+                        vec![kick_frame(cid)]
+                    }
                 }
-            },
+            }
             SignalMsg::Ice { candidate: Some(candidate), cid: Some(cid) } => {
-                if let Some(peer) = self.peers.get_mut(cid)
-                    && let Ok(c) = Candidate::from_sdp_string(candidate)
-                {
-                    peer.rtc.add_remote_candidate(c);
-                    peer.drain_outputs();
+                self.notes.push(format!(
+                    "收到远端 ice candidate（cid {cid}，typ {}）",
+                    candidate_kind(candidate)
+                ));
+                if let Some(peer) = self.peers.get_mut(cid) {
+                    match Candidate::from_sdp_string(candidate) {
+                        Ok(c) => {
+                            let addr = c.addr();
+                            if let Some(turn) = peer.turn.as_mut() {
+                                turn.ensure_permission(&peer.socket, addr);
+                            }
+                            peer.rtc.add_remote_candidate(c);
+                            peer.drain_outputs();
+                        }
+                        Err(e) => {
+                            self.notes.push(format!("远端 ice 解析失败（cid {cid}）：{e:?}"));
+                        }
+                    }
                 }
+                Vec::new()
+            }
+            SignalMsg::Ice { candidate: None, cid: Some(cid) } => {
+                self.notes.push(format!("收到远端 ice 结束帧（cid {cid}）"));
                 Vec::new()
             }
             SignalMsg::E2eePubkey { pubkey, cid: Some(cid) } => {
@@ -267,15 +337,71 @@ impl RtcHost {
                 str0m::config::CryptoProvider::OpenSsl
             })
             .build();
+        let mut local_candidates: Vec<String> = Vec::new();
         if let Ok(c) = Candidate::host(local_addr, "udp") {
+            local_candidates.push(c.to_sdp_string());
             rtc.add_local_candidate(c);
         }
-        for stun in self.stun_servers() {
-            if let Some(srflx) = stun_srflx(&socket, &stun)
-                && let Ok(c) = Candidate::server_reflexive(srflx, local_addr, "udp")
-            {
-                rtc.add_local_candidate(c);
+        let stun_list = self.stun_servers();
+        if stun_list.is_empty() {
+            self.notes.push("无 STUN 服务器（ice-servers 为空）· 仅 host candidate".to_string());
+        }
+        for stun in &stun_list {
+            match stun_srflx(&socket, stun) {
+                Some(srflx) => {
+                    if let Ok(c) = Candidate::server_reflexive(srflx, local_addr, "udp") {
+                        local_candidates.push(c.to_sdp_string());
+                        rtc.add_local_candidate(c);
+                    }
+                    self.notes.push(format!("STUN srflx 成功（{stun}）"));
+                }
+                None => self.notes.push(format!("STUN srflx 失败（{stun}）")),
             }
+        }
+        // CHG-076: TURN relay candidate (browser may never trickle its
+        // own candidates; relay gives it a public address to check).
+        let mut turn: Option<TurnAlloc> = None;
+        for server in &self.ice_servers {
+            let (Some(username), Some(credential)) = (&server.username, &server.credential) else {
+                continue;
+            };
+            for url in &server.urls {
+                if !url.starts_with("turn:") {
+                    continue;
+                }
+                match turn_allocate(&socket, url, username, credential) {
+                    Ok(mut alloc) => {
+                        // coturn drops relay traffic without a permission
+                        // for the peer IP; the controller IP is unknown
+                        // when it never trickles candidates, but a
+                        // controller using relay on the same coturn
+                        // sources checks from the TURN server IP itself.
+                        alloc.ensure_permission(&socket, alloc.server);
+                        if let Ok(c) = Candidate::relayed(alloc.relay_addr, "udp") {
+                            local_candidates.push(c.to_sdp_string());
+                            rtc.add_local_candidate(c);
+                        }
+                        self.notes.push(format!("TURN relay 分配成功（{}）", alloc.relay_addr));
+                        turn = Some(alloc);
+                        break;
+                    }
+                    Err(reason) => {
+                        self.notes.push(format!("TURN relay 分配失败（{url}）：{reason}"));
+                    }
+                }
+            }
+            if turn.is_some() {
+                break;
+            }
+        }
+        let offer_candidates = sdp_candidates(sdp);
+        if !offer_candidates.is_empty() {
+            let kinds: Vec<&str> = offer_candidates.iter().map(|c| candidate_kind(c)).collect();
+            self.notes.push(format!(
+                "offer SDP 内 candidate {} 条（{}）",
+                offer_candidates.len(),
+                kinds.join(",")
+            ));
         }
         let offer = str0m::change::SdpOffer::from_sdp_string(sdp)
             .map_err(|e| format!("offer sdp parse: {e:?}"))?;
@@ -298,10 +424,38 @@ impl RtcHost {
             next_msg_id: 0,
             next_timeout: Instant::now(),
             dead: None,
+            turn,
+            notes: Vec::new(),
+            udp_rx: 0,
         };
+        // CHG-076: explicitly apply offer-SDP candidates (some controllers
+        // never trickle) and open TURN permissions for their IPs.
+        for candidate in &offer_candidates {
+            if let Ok(c) = Candidate::from_sdp_string(candidate) {
+                let addr = c.addr();
+                if let Some(turn) = peer.turn.as_mut() {
+                    turn.ensure_permission(&peer.socket, addr);
+                }
+                peer.rtc.add_remote_candidate(c);
+            }
+        }
         peer.drain_outputs();
         self.peers.insert(cid.to_string(), peer);
-        Ok(vec![answer_frame(&answer.to_sdp_string(), cid), pubkey_frame])
+        // CHG-074: trickle every local candidate as its own ice frame in
+        // addition to riding in the answer SDP. Browser controllers count
+        // and apply trickle frames; SDP-only candidates left them reporting
+        // "received 0" and timing out on some stacks.
+        let mut frames = vec![answer_frame(&answer.to_sdp_string(), cid)];
+        for candidate in &local_candidates {
+            frames.push(ice_frame(Some(candidate), cid));
+        }
+        frames.push(ice_frame(None, cid));
+        frames.push(pubkey_frame);
+        self.notes.push(format!(
+            "answer 已生成（cid {cid}）· 本地 candidate {} 条已 trickle",
+            local_candidates.len()
+        ));
+        Ok(frames)
     }
 
     fn remove_peer(&mut self, cid: &str, reason: &str) {
@@ -319,6 +473,9 @@ impl RtcHost {
         let mut dead = Vec::new();
         for (cid, peer) in self.peers.iter_mut() {
             peer.poll(now);
+            for note in peer.notes.drain(..) {
+                self.notes.push(format!("{note}（cid {cid}）"));
+            }
             if let Some(reason) = &peer.dead {
                 dead.push((cid.clone(), reason.clone()));
             }
@@ -393,6 +550,290 @@ pub fn parse_stun_response(buf: &[u8], txn: &[u8; 12]) -> Option<SocketAddr> {
     None
 }
 
+// ---- TURN relay allocation (CHG-076, RFC 5766) ----
+//
+// The browser controller may never trickle its own candidates (observed
+// "sent 0" while host candidates were received), and the host NAT can
+// filter checks to its srflx mapping. A relay candidate gives the
+// controller a public address it can actively check; str0m packets whose
+// source is the relay address are encapsulated in Send indications, and
+// Data indications are unwrapped back into str0m. Permissions are created
+// for every peer IP learned from the offer SDP / trickle / first Data
+// indication, since coturn drops relay traffic without one.
+
+struct TurnAlloc {
+    server: SocketAddr,
+    relay_addr: SocketAddr,
+    username: String,
+    realm: String,
+    nonce: String,
+    key: [u8; 16],
+    refresh_at: Instant,
+    permissions: std::collections::HashSet<std::net::IpAddr>,
+}
+
+const STUN_COOKIE: u32 = 0x2112_A442;
+
+fn stun_attr(attr_type: u16, value: &[u8], out: &mut Vec<u8>) {
+    out.extend_from_slice(&attr_type.to_be_bytes());
+    out.extend_from_slice(&(value.len() as u16).to_be_bytes());
+    out.extend_from_slice(value);
+    while !out.len().is_multiple_of(4) {
+        out.push(0);
+    }
+}
+
+fn xor_addr_value(addr: SocketAddr, txn: &[u8; 12]) -> Option<Vec<u8>> {
+    let SocketAddr::V4(v4) = addr else { return None };
+    let port = v4.port() ^ 0x2112;
+    let ip = u32::from(*v4.ip()) ^ STUN_COOKIE;
+    let _ = txn;
+    let mut v = vec![0, 0x01];
+    v.extend_from_slice(&port.to_be_bytes());
+    v.extend_from_slice(&ip.to_be_bytes());
+    Some(v)
+}
+
+fn parse_xor_addr(value: &[u8]) -> Option<SocketAddr> {
+    if value.len() < 8 || value[1] != 0x01 {
+        return None;
+    }
+    let port = u16::from_be_bytes(value[2..4].try_into().ok()?) ^ 0x2112;
+    let ip = u32::from_be_bytes(value[4..8].try_into().ok()?) ^ STUN_COOKIE;
+    Some(SocketAddr::from((std::net::Ipv4Addr::from(ip), port)))
+}
+
+fn stun_attrs(buf: &[u8]) -> Vec<(u16, Vec<u8>)> {
+    let mut attrs = Vec::new();
+    if buf.len() < 20 {
+        return attrs;
+    }
+    let len = u16::from_be_bytes([buf[2], buf[3]]) as usize;
+    let end = (20 + len).min(buf.len());
+    let mut offset = 20;
+    while offset + 4 <= end {
+        let attr_type = u16::from_be_bytes([buf[offset], buf[offset + 1]]);
+        let attr_len = u16::from_be_bytes([buf[offset + 2], buf[offset + 3]]) as usize;
+        let Some(value) = buf.get(offset + 4..offset + 4 + attr_len) else { break };
+        attrs.push((attr_type, value.to_vec()));
+        offset += 4 + attr_len.div_ceil(4) * 4;
+    }
+    attrs
+}
+
+fn stun_message(msg_type: u16, txn: &[u8; 12], attrs: &[u8], key: Option<&[u8; 16]>) -> Vec<u8> {
+    use hmac::{Hmac, Mac};
+    let total_len = attrs.len() + if key.is_some() { 24 } else { 0 };
+    let mut msg = Vec::with_capacity(20 + total_len);
+    msg.extend_from_slice(&msg_type.to_be_bytes());
+    msg.extend_from_slice(&(total_len as u16).to_be_bytes());
+    msg.extend_from_slice(&STUN_COOKIE.to_be_bytes());
+    msg.extend_from_slice(txn);
+    msg.extend_from_slice(attrs);
+    if let Some(key) = key {
+        let mut mac = <Hmac<sha1::Sha1> as Mac>::new_from_slice(key).expect("hmac key");
+        mac.update(&msg);
+        let digest = mac.finalize().into_bytes();
+        msg.extend_from_slice(&0x0008u16.to_be_bytes());
+        msg.extend_from_slice(&20u16.to_be_bytes());
+        msg.extend_from_slice(&digest);
+    }
+    msg
+}
+
+fn turn_key(username: &str, realm: &str, password: &str) -> [u8; 16] {
+    use md5::{Digest, Md5};
+    let mut hasher = Md5::new();
+    hasher.update(format!("{username}:{realm}:{password}").as_bytes());
+    hasher.finalize().into()
+}
+
+impl TurnAlloc {
+    fn authed_attrs(&self, extra: &[(u16, Vec<u8>)]) -> Vec<u8> {
+        let mut attrs = Vec::new();
+        stun_attr(0x0006, self.username.as_bytes(), &mut attrs);
+        stun_attr(0x0014, self.realm.as_bytes(), &mut attrs);
+        stun_attr(0x0015, self.nonce.as_bytes(), &mut attrs);
+        for (t, v) in extra {
+            stun_attr(*t, v, &mut attrs);
+        }
+        attrs
+    }
+
+    fn ensure_permission(&mut self, socket: &UdpSocket, peer: SocketAddr) {
+        if !self.permissions.insert(peer.ip()) {
+            return;
+        }
+        let mut txn = [0u8; 12];
+        if getrandom::fill(&mut txn).is_err() {
+            return;
+        }
+        let Some(xor) = xor_addr_value(peer, &txn) else { return };
+        let attrs = self.authed_attrs(&[(0x0012, xor)]);
+        let msg = stun_message(0x0008, &txn, &attrs, Some(&self.key));
+        let _ = socket.send_to(&msg, self.server);
+    }
+
+    fn send_data(&mut self, socket: &UdpSocket, peer: SocketAddr, data: &[u8]) {
+        self.ensure_permission(socket, peer);
+        let mut txn = [0u8; 12];
+        if getrandom::fill(&mut txn).is_err() {
+            return;
+        }
+        let Some(xor) = xor_addr_value(peer, &txn) else { return };
+        let mut attrs = Vec::new();
+        stun_attr(0x0012, &xor, &mut attrs);
+        stun_attr(0x0013, data, &mut attrs);
+        let msg = stun_message(0x0016, &txn, &attrs, None);
+        let _ = socket.send_to(&msg, self.server);
+    }
+
+    fn maybe_refresh(&mut self, socket: &UdpSocket, now: Instant) {
+        if now < self.refresh_at {
+            return;
+        }
+        self.refresh_at = now + Duration::from_secs(240);
+        self.permissions.clear();
+        let mut txn = [0u8; 12];
+        if getrandom::fill(&mut txn).is_err() {
+            return;
+        }
+        let attrs = self.authed_attrs(&[(0x000D, 600u32.to_be_bytes().to_vec())]);
+        let msg = stun_message(0x0004, &txn, &attrs, Some(&self.key));
+        let _ = socket.send_to(&msg, self.server);
+    }
+}
+
+/// Parse a Data indication (0x0017) into (peer, payload). Pure.
+pub fn parse_turn_data(buf: &[u8]) -> Option<(SocketAddr, Vec<u8>)> {
+    if buf.len() < 20 || buf[0..2] != 0x0017u16.to_be_bytes() {
+        return None;
+    }
+    let attrs = stun_attrs(buf);
+    let peer = attrs.iter().find(|(t, _)| *t == 0x0012).and_then(|(_, v)| parse_xor_addr(v))?;
+    let data = attrs.iter().find(|(t, _)| *t == 0x0013).map(|(_, v)| v.clone())?;
+    Some((peer, data))
+}
+
+/// Allocate a TURN relay on the peer socket (blocking, pre-loop like
+/// `stun_srflx`). Long-term credential from the §5.2 ice-servers entry.
+fn turn_allocate(
+    socket: &UdpSocket,
+    server_url: &str,
+    username: &str,
+    credential: &str,
+) -> Result<TurnAlloc, String> {
+    let rest = server_url.strip_prefix("turn:").ok_or_else(|| "not a turn url".to_string())?;
+    if rest.contains("transport=tcp") {
+        return Err("tcp transport skipped".to_string());
+    }
+    let host_port = rest.split('?').next().unwrap_or(rest);
+    let server: SocketAddr = host_port
+        .to_socket_addrs()
+        .map_err(|e| format!("turn resolve: {e}"))?
+        .next()
+        .ok_or_else(|| "turn resolve empty".to_string())?;
+    socket.set_nonblocking(false).map_err(|e| e.to_string())?;
+    socket.set_read_timeout(Some(Duration::from_secs(2))).map_err(|e| e.to_string())?;
+    let result = (|| {
+        let mut txn = [0u8; 12];
+        getrandom::fill(&mut txn).map_err(|e| e.to_string())?;
+        let mut attrs = Vec::new();
+        stun_attr(0x0019, &[17, 0, 0, 0], &mut attrs); // REQUESTED-TRANSPORT udp
+        let msg = stun_message(0x0003, &txn, &attrs, None);
+        socket.send_to(&msg, server).map_err(|e| format!("turn send: {e}"))?;
+        let mut buf = [0u8; 1024];
+        let (n, _) = socket.recv_from(&mut buf).map_err(|e| format!("turn recv: {e}"))?;
+        let resp = &buf[..n];
+        let resp_type = u16::from_be_bytes([resp[0], resp[1]]);
+        let resp_attrs = stun_attrs(resp);
+        let (realm, nonce) = if resp_type == 0x0113 {
+            let realm = resp_attrs
+                .iter()
+                .find(|(t, _)| *t == 0x0014)
+                .map(|(_, v)| String::from_utf8_lossy(v).to_string())
+                .unwrap_or_default();
+            let nonce = resp_attrs
+                .iter()
+                .find(|(t, _)| *t == 0x0015)
+                .map(|(_, v)| String::from_utf8_lossy(v).to_string())
+                .unwrap_or_default();
+            (realm, nonce)
+        } else if resp_type == 0x0103 {
+            (String::new(), String::new())
+        } else {
+            return Err(format!("turn allocate unexpected type {resp_type:#x}"));
+        };
+        let key = turn_key(username, &realm, credential);
+        let relay_addr = if resp_type == 0x0103 {
+            resp_attrs
+                .iter()
+                .find(|(t, _)| *t == 0x0016)
+                .and_then(|(_, v)| parse_xor_addr(v))
+                .ok_or_else(|| "turn allocate: no relayed address".to_string())?
+        } else {
+            let mut txn2 = [0u8; 12];
+            getrandom::fill(&mut txn2).map_err(|e| e.to_string())?;
+            let mut attrs = Vec::new();
+            stun_attr(0x0006, username.as_bytes(), &mut attrs);
+            stun_attr(0x0014, realm.as_bytes(), &mut attrs);
+            stun_attr(0x0015, nonce.as_bytes(), &mut attrs);
+            stun_attr(0x0019, &[17, 0, 0, 0], &mut attrs);
+            let msg = stun_message(0x0003, &txn2, &attrs, Some(&key));
+            socket.send_to(&msg, server).map_err(|e| format!("turn send: {e}"))?;
+            let (n, _) = socket.recv_from(&mut buf).map_err(|e| format!("turn recv: {e}"))?;
+            let resp = &buf[..n];
+            let resp_type = u16::from_be_bytes([resp[0], resp[1]]);
+            if resp_type != 0x0103 {
+                let code = stun_attrs(resp)
+                    .iter()
+                    .find(|(t, _)| *t == 0x0009)
+                    .and_then(|(_, v)| v.get(2..4).map(|c| (c[0] as u16) * 100 + c[1] as u16))
+                    .unwrap_or(0);
+                return Err(format!("turn allocate rejected type {resp_type:#x} code {code}"));
+            }
+            stun_attrs(resp)
+                .iter()
+                .find(|(t, _)| *t == 0x0016)
+                .and_then(|(_, v)| parse_xor_addr(v))
+                .ok_or_else(|| "turn allocate: no relayed address".to_string())?
+        };
+        Ok(TurnAlloc {
+            server,
+            relay_addr,
+            username: username.to_string(),
+            realm,
+            nonce,
+            key,
+            refresh_at: Instant::now() + Duration::from_secs(240),
+            permissions: std::collections::HashSet::new(),
+        })
+    })();
+    let _ = socket.set_nonblocking(true);
+    result
+}
+
+/// Candidate `typ` value from an SDP candidate string, for diagnostics.
+fn candidate_kind(candidate: &str) -> &str {
+    candidate
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .windows(2)
+        .find(|w| w[0] == "typ")
+        .map(|w| w[1])
+        .unwrap_or("?")
+}
+
+/// Extract `a=candidate:` lines from an SDP body (CHG-076: some
+/// controllers only carry candidates inside the offer, no trickle).
+pub fn sdp_candidates(sdp: &str) -> Vec<String> {
+    sdp.lines()
+        .filter_map(|line| line.trim().strip_prefix("a="))
+        .filter(|line| line.starts_with("candidate:"))
+        .map(|line| line.to_string())
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -432,8 +873,10 @@ mod tests {
             servers,
             Box::new(|_| Ok(Box::new(MemoryBridge::default()) as Box<dyn TerminalBridge>)),
         );
-        assert!(host.turn_unsupported());
-        assert_eq!(host.stun_servers(), vec!["stun:stun.l.google.com:19302"]);
+        assert_eq!(
+            host.stun_servers(),
+            vec!["stun:stun.l.google.com:19302", "stun:turn.example.com:3478"]
+        );
         assert_eq!(host.peer_count(), 0);
     }
 
@@ -502,18 +945,28 @@ mod tests {
         let ctrl_channel = change.add_channel("ridge".to_string());
         let (offer, pending) = change.apply().unwrap();
 
-        // Offer -> host answer + e2ee-pubkey frames.
+        // Offer -> host answer + trickle ice frames + e2ee-pubkey (CHG-074).
         let frames = host.handle_signal(&SignalMsg::Offer {
             sdp: offer.to_sdp_string(),
             cid: Some("c1".into()),
         });
-        assert_eq!(frames.len(), 2);
-        let answer_json: serde_json::Value = serde_json::from_str(&frames[0]).unwrap();
+        let parsed: Vec<serde_json::Value> =
+            frames.iter().map(|f| serde_json::from_str(f).unwrap()).collect();
+        let tags: Vec<&str> = parsed.iter().map(|f| f["t"].as_str().unwrap()).collect();
+        assert_eq!(tags.first(), Some(&"answer"));
+        assert_eq!(tags.last(), Some(&"e2ee-pubkey"));
+        let ice_frames: Vec<&serde_json::Value> =
+            parsed.iter().filter(|f| f["t"] == "ice").collect();
+        assert!(ice_frames.len() >= 2, "host candidate + end-of-candidates trickle");
+        assert!(ice_frames[0]["candidate"]["candidate"].as_str().unwrap().contains("typ host"));
+        assert!(ice_frames.last().unwrap()["candidate"].is_null());
+        assert!(ice_frames.iter().all(|f| f["cid"] == "c1"));
+        let answer_json = &parsed[0];
         let answer =
             str0m::change::SdpAnswer::from_sdp_string(answer_json["sdp"].as_str().unwrap())
                 .unwrap();
         ctrl.sdp_api().accept_answer(pending, answer).unwrap();
-        let pubkey_json: serde_json::Value = serde_json::from_str(&frames[1]).unwrap();
+        let pubkey_json = parsed.last().unwrap();
         let host_signaled_pub =
             crate::e2ee::decode_pubkey_b64(pubkey_json["pubkey"].as_str().unwrap()).unwrap();
 
@@ -634,5 +1087,45 @@ mod tests {
             "loopback timed out: open={ctrl_open} established={} input_sent={input_sent}",
             ctrl_e2ee.is_established()
         );
+    }
+
+    #[test]
+    fn sdp_candidates_extracted_and_kinds() {
+        let sdp = "v=0\r\na=candidate:1 1 udp 2122260223 192.168.1.2 5000 typ host\r\na=candidate:2 1 udp 1686052607 203.0.113.7 6000 typ srflx raddr 192.168.1.2 rport 5000\r\na=end-of-candidates\r\n";
+        let cands = sdp_candidates(sdp);
+        assert_eq!(cands.len(), 2);
+        assert_eq!(candidate_kind(&cands[0]), "host");
+        assert_eq!(candidate_kind(&cands[1]), "srflx");
+        assert!(sdp_candidates("v=0\r\n").is_empty());
+    }
+
+    #[test]
+    fn turn_data_indication_roundtrip() {
+        let peer = SocketAddr::from(([203, 0, 113, 7], 6000));
+        let txn = [3u8; 12];
+        let mut attrs = Vec::new();
+        stun_attr(0x0012, &xor_addr_value(peer, &txn).unwrap(), &mut attrs);
+        stun_attr(0x0013, b"hello-ice", &mut attrs);
+        let msg = stun_message(0x0016, &txn, &attrs, None);
+        // Data indication differs only in type byte.
+        let mut data_msg = msg.clone();
+        data_msg[1] = 0x17;
+        let (got_peer, got_data) = parse_turn_data(&data_msg).unwrap();
+        assert_eq!(got_peer, peer);
+        assert_eq!(got_data, b"hello-ice");
+        assert!(parse_turn_data(&msg).is_none());
+    }
+
+    #[test]
+    fn turn_key_and_message_integrity_shape() {
+        // RFC 5769 style shape check: MI attr present, length accounts it.
+        let key = turn_key("user", "realm", "pass");
+        let txn = [1u8; 12];
+        let mut attrs = Vec::new();
+        stun_attr(0x0019, &[17, 0, 0, 0], &mut attrs);
+        let msg = stun_message(0x0003, &txn, &attrs, Some(&key));
+        let len = u16::from_be_bytes([msg[2], msg[3]]) as usize;
+        assert_eq!(msg.len(), 20 + len);
+        assert_eq!(&msg[msg.len() - 24..msg.len() - 20], &[0, 8, 0, 20]);
     }
 }

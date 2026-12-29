@@ -101,13 +101,20 @@ pub fn parse_signal_msg(text: &str) -> Result<SignalMsg, String> {
         },
         "offer" => SignalMsg::Offer { sdp: raw.sdp.unwrap_or_default(), cid: raw.cid },
         "answer" => SignalMsg::Answer { sdp: raw.sdp.unwrap_or_default(), cid: raw.cid },
+        // CHG-076: accept every shape controllers actually send — the
+        // RTCIceCandidateInit object, a bare candidate string, or null
+        // (end-of-candidates). The string shape used to parse as None and
+        // was silently dropped, so remote candidates never reached ICE.
         "ice" => SignalMsg::Ice {
-            candidate: raw
-                .candidate
-                .as_ref()
-                .and_then(|c| c.get("candidate"))
-                .and_then(|c| c.as_str())
-                .map(|c| c.to_string()),
+            candidate: match raw.candidate.as_ref() {
+                Some(serde_json::Value::String(c)) if !c.is_empty() => Some(c.clone()),
+                Some(v) => v
+                    .get("candidate")
+                    .and_then(|c| c.as_str())
+                    .filter(|c| !c.is_empty())
+                    .map(|c| c.to_string()),
+                None => None,
+            },
             cid: raw.cid,
         },
         "kick" => SignalMsg::Kick { cid: raw.cid.unwrap_or_default() },
@@ -483,6 +490,7 @@ pub fn run_host_rtc_gated<F, G>(
     G: FnMut(String),
 {
     use std::sync::atomic::Ordering;
+    crate::ensure_crypto_provider();
     // The factory is consumed by each RtcHost; wrap it so reconnects share
     // the same session registry behind it.
     let factory = std::sync::Arc::new(std::sync::Mutex::new(bridge_factory));
@@ -572,9 +580,6 @@ where
             guard(cid)
         }),
     );
-    if host.turn_unsupported() {
-        on_note("云端下发 TURN 但 relay 分配未实现 · 仅 host/srflx candidate".to_string());
-    }
 
     let url = host_ws_url(creds);
     let (mut socket, _response) =
@@ -600,7 +605,14 @@ where
                     on_state(state);
                     // Linkage: offer/ice/e2ee-pubkey/peer-leave feed the
                     // peer manager; answer/pubkey/kick frames return here.
-                    for frame in host.handle_signal(&msg) {
+                    let frames = host.handle_signal(&msg);
+                    for note in host.drain_notes() {
+                        on_note(note);
+                    }
+                    if !frames.is_empty() {
+                        on_note(format!("信令回帧 {} 条", frames.len()));
+                    }
+                    for frame in frames {
                         socket
                             .send(Message::Text(frame))
                             .map_err(|e| format!("信令发送失败：{e}"))?;
@@ -635,6 +647,9 @@ where
         // Drive peers every tick; dead peers are kicked so the controller
         // sees an explicit end instead of hanging (bridge already notified,
         // PTY session retained).
+        for note in host.drain_notes() {
+            on_note(note);
+        }
         for (cid, reason) in host.poll() {
             on_note(format!("控制端 {cid} 断开（{reason}）· PTY 会话保留"));
             let _ = socket.send(Message::Text(kick_frame(&cid)));
@@ -677,6 +692,31 @@ mod tests {
             SignalMsg::Unknown { tag: "future-frame".into() }
         );
         assert!(parse_signal_msg("not json").is_err());
+    }
+
+    #[test]
+    fn ice_frame_all_candidate_shapes_parse() {
+        // Object shape (RTCIceCandidateInit), bare string shape, and
+        // end-of-candidates null must all survive parsing (CHG-076).
+        assert_eq!(
+            parse_signal_msg(
+                r#"{"t":"ice","candidate":{"candidate":"candidate:1 typ host","sdpMid":"0","sdpMLineIndex":0},"cid":"c1"}"#
+            )
+            .unwrap(),
+            SignalMsg::Ice { candidate: Some("candidate:1 typ host".into()), cid: Some("c1".into()) }
+        );
+        assert_eq!(
+            parse_signal_msg(r#"{"t":"ice","candidate":"candidate:1 typ srflx","cid":"c1"}"#)
+                .unwrap(),
+            SignalMsg::Ice {
+                candidate: Some("candidate:1 typ srflx".into()),
+                cid: Some("c1".into())
+            }
+        );
+        assert_eq!(
+            parse_signal_msg(r#"{"t":"ice","candidate":null,"cid":"c1"}"#).unwrap(),
+            SignalMsg::Ice { candidate: None, cid: Some("c1".into()) }
+        );
     }
 
     #[test]

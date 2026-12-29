@@ -576,6 +576,7 @@ pub fn run_controller(
     input_rx: std::sync::mpsc::Receiver<Vec<u8>>,
     mut on_event: impl FnMut(ControllerEvent),
 ) -> ControllerState {
+    crate::ensure_crypto_provider();
     use tungstenite::Message;
 
     let mut state = ControllerState::ConnectingSignaling { device: device.to_string() };
