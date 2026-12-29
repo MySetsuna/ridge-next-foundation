@@ -9,53 +9,48 @@ use std::rc::Rc;
 
 use ridge_core::workspace::WorkspaceEntry;
 use ridge_ui::tokens as tok;
-use zgx::{compose::prelude::*, reactive::Signal};
+use zgx::{compose::prelude::*, reactive::Signal, scene::Rect};
 
-use crate::panes::{active_wash, focus_control, focus_ring, hover_wash, tok_rgb, tok_rgb_alpha};
+use crate::panes::{
+    MenuActionFn, active_wash, focus_control, focus_ring, hover_wash, menu_action_item, tok_rgb,
+    tok_rgb_alpha,
+};
 
-/// Window-control dots are OS chrome, outside the product token surface.
-const LIGHT_CLOSE: u32 = 0xff5f57;
-const LIGHT_MINIMIZE: u32 = 0xfebc2e;
-const LIGHT_MAXIMIZE: u32 = 0x28c840;
-/// The three window controls, pinned at the top-left corner. With no native
-/// title bar (CHG-032) these dots are the window's only close / minimize /
-/// maximize affordance: each is a 24px hit target with the state hover wash.
-pub fn lights(
-    on_minimize: Rc<dyn Fn()>,
-    on_maximize: Rc<dyn Fn()>,
-    on_close: Rc<dyn Fn()>,
-) -> View {
-    // Window controls sit at the top-left on every platform (CHG-049); macOS
-    // keeps the traffic-light order (close, minimize, maximize), Windows and
-    // Linux show the window function keys (minimize, maximize, close).
-    let row = row().gap(tok::space::S2 as f32).items_center();
-    if cfg!(target_os = "macos") {
-        row.child(light(LIGHT_CLOSE, "关闭窗口", on_close))
-            .child(light(LIGHT_MINIMIZE, "最小化", on_minimize))
-            .child(light(LIGHT_MAXIMIZE, "最大化 / 还原", on_maximize))
-    } else {
-        row.child(light(LIGHT_MINIMIZE, "最小化", on_minimize))
-            .child(light(LIGHT_MAXIMIZE, "最大化 / 还原", on_maximize))
-            .child(light(LIGHT_CLOSE, "关闭窗口", on_close))
-    }
-}
-
-fn light(color: u32, label: &'static str, on_click: Rc<dyn Fn()>) -> View {
-    let action = on_click.clone();
-    focus_control(
+/// CHG-059 decision (option A): keep the frameless self-drawn header and
+/// let zgx supply the OS window behaviour instead of restoring a native
+/// title bar (option B). Verified in the adjacent zgx checkout:
+/// `Titlebar::Inset` draws Windows 11 caption buttons over the content and
+/// reports them through `WM_NCHITTEST`, so Snap Layouts, tooltips and the
+/// system menu work; macOS keeps its native traffic lights inset over the
+/// header; Linux draws libadwaita-style buttons in the desktop's order.
+/// The old self-drawn lights are gone — the platform controls are the only
+/// close / minimize / maximize affordance now.
+///
+/// Reserve the strip the platform controls occupy on `left` or right, so
+/// header content never slides under them. Width follows the live
+/// `WindowInfo::controls` rect (fullscreen reports `None`, reserving
+/// nothing); the header's own horizontal padding is already inside it.
+pub fn caption_inset(controls: Signal<Option<Rect>>, left: bool) -> View {
+    switch(
         move || {
-            div()
-                .w(24.)
-                .h(24.)
-                .rounded(tok::radius::FULL as f32)
-                .items_center()
-                .justify_center()
-                .hover(hover_wash)
-                .active(active_wash)
-                .child(div().w(11.).h(11.).rounded(tok::radius::FULL as f32).bg(rgb(color)))
-                .tooltip(label)
+            controls.get().and_then(|rect| {
+                let on_left = rect.x < 200.;
+                if on_left == left {
+                    // Whole points are enough for a spacer; bucketing keeps
+                    // resize from rebuilding it every pixel on the right.
+                    let width = if left { rect.x + rect.width } else { rect.width };
+                    Some(width.round() as i32)
+                } else {
+                    None
+                }
+            })
         },
-        action,
+        move |width: Option<i32>, _cx: &mut Context| match width {
+            Some(width) => {
+                div().w((width as f32 - tok::space::S5 as f32).max(0.)).h_full().shrink_0()
+            }
+            None => div().w(0.).h_full().shrink_0(),
+        },
     )
 }
 
@@ -85,7 +80,17 @@ pub fn kbd(label: &str) -> View {
 }
 
 /// A header workspace tab: rounded pill, selected = state background.
-pub fn ws_tab(name: String, active: bool, on_click: impl Fn() + 'static) -> View {
+/// Right-click opens the workspace menu (CHG-043 R-001): rename, split
+/// right/down and close, all dispatched by command id for this workspace;
+/// closing the last workspace is disabled, matching `WorkspaceBook`.
+pub fn ws_tab(
+    id: String,
+    name: String,
+    active: bool,
+    can_close: bool,
+    on_click: impl Fn() + 'static,
+    on_menu: MenuActionFn,
+) -> View {
     let action: Rc<dyn Fn()> = Rc::new(on_click);
     focus_control(
         move || {
@@ -109,6 +114,15 @@ pub fn ws_tab(name: String, active: bool, on_click: impl Fn() + 'static) -> View
         },
         action,
     )
+    .context_menu(move |_: &zgx::compose::ContextMenuEvent| {
+        vec![
+            menu_action_item("重命名", "rename-workspace", id.clone(), on_menu.clone()),
+            menu_action_item("在右侧分割", "split-right", id.clone(), on_menu.clone()),
+            menu_action_item("在下侧分割", "split-down", id.clone(), on_menu.clone()),
+            menu_action_item("关闭工作区", "close-workspace", id.clone(), on_menu.clone())
+                .disabled(!can_close),
+        ]
+    })
 }
 
 /// A singleton agent pill (`Commune ▾` / `Communion ▾`): click toggles the

@@ -24,7 +24,11 @@ use std::{
     time::Duration,
 };
 
-use panes::{CloseTabFn, Terminals, UiTab, ViewSlots, leaf_content, pane_title_row, tab_strip};
+use panes::{
+    CloseTabFn, DockTabFn, HISTORY_TAB_ID, MEMBER_TAB_ID, MenuActionFn, Terminals, UiTab,
+    ViewSlots, clamp_pane_size, dedupe_singletons, dock_target, leaf_content, pane_split_label,
+    pane_split_limits, pane_title_row, singleton_pane, tab_strip,
+};
 use remote::{RemoteState, remote_panel};
 use ridge_core::{
     layout::{self, AgentPanelState, LayoutState, PanelPlacement, TabKind, TabRef},
@@ -34,12 +38,12 @@ use ridge_core::{
 use ridge_ui::tokens as tok;
 use zgx::{
     compose::{ModalPlacement, PlacementEdge, prelude::*},
-    input::{EventPhase, InputEvent, Key, PointerButton},
+    input::{EventPhase, InputEvent, Key},
     reactive::Signal,
     scene::{BoxShadow, Color, Transform},
     semantics::Role,
 };
-use zgx_desktop::{Application, WindowOptions};
+use zgx_desktop::{Application, Titlebar, WindowOptions};
 
 /// `…/RidgeNext/layout.json` under APPDATA, temp as the fallback (§3.6
 /// restores structure only; the file is versioned JSON).
@@ -230,16 +234,28 @@ fn build(cx: &mut zgx_desktop::WindowContext) {
     let ui = &mut cx.ui;
     let first_pane = loaded.panes.first().cloned().unwrap_or_else(empty_pane);
     let second_pane = loaded.panes.get(1).cloned();
-    let pane1_tabs = ui.signal(tabs_of(&first_pane));
+    // Singleton normalization (CHG-057): a restored layout carrying two
+    // member/history tabs collapses to the first instance across panes.
+    let mut first_tabs = tabs_of(&first_pane);
+    let mut second_tabs = second_pane.as_ref().map(tabs_of).unwrap_or_default();
+    dedupe_singletons(&mut [&mut first_tabs, &mut second_tabs]);
+    let pane1_tabs = ui.signal(first_tabs);
     let pane1_selected = ui.signal(first_pane.selected.clone().unwrap_or_default());
-    let pane2_tabs = ui.signal(second_pane.as_ref().map(tabs_of).unwrap_or_default());
+    let pane2_tabs = ui.signal(second_tabs);
     let pane2_selected =
         ui.signal(second_pane.as_ref().and_then(|p| p.selected.clone()).unwrap_or_default());
     let split_on = ui.signal(loaded.split);
     // Session-only until the schema grows a direction field (follow-up): the
     // menu offers both directions live; the persisted `split` stays a bool.
     let split_vertical = ui.signal(false);
-    let divider = ui.signal(((loaded.pane_ratio as f32) * window_width).clamp(240., 900.));
+    // CHG-058: one divider signal per direction — sharing one meant a
+    // horizontal drag (240..900) became the stacked height and vice
+    // versa, so the first drag after switching direction jumped. The
+    // persisted ratio is the side-by-side width; the stacked height is
+    // session-only like the direction itself.
+    let divider =
+        ui.signal(clamp_pane_size((loaded.pane_ratio as f32) * window_width, false, window_width));
+    let divider_v = ui.signal(clamp_pane_size(320., true, f32::INFINITY));
     let panel_width = ui.signal(tok::chrome::SIDEBAR_WIDTH_DEFAULT as f32);
 
     let commune_visible = ui.signal(loaded.commune_panel.visible);
@@ -399,7 +415,7 @@ fn build(cx: &mut zgx_desktop::WindowContext) {
             dock: dock.clone(),
             split: split_on.with_untracked(|s| *s),
             pane_ratio: {
-                let px = divider.with_untracked(|d| *d);
+                let px = clamp_pane_size(divider.with_untracked(|d| *d), false, window_width);
                 ((px / window_width).clamp(0.05, 0.95)) as f64
             },
             panes: {
@@ -454,14 +470,21 @@ fn build(cx: &mut zgx_desktop::WindowContext) {
         let commune_fade = commune_fade.clone();
         let communion_fade = communion_fade.clone();
         Rc::new(move |state: &LayoutState| {
-            pane1_tabs.set(state.panes.first().map(tabs_of).unwrap_or_default());
+            let mut first_tabs = state.panes.first().map(tabs_of).unwrap_or_default();
+            let second = state.panes.get(1);
+            let mut second_tabs = second.map(tabs_of).unwrap_or_default();
+            dedupe_singletons(&mut [&mut first_tabs, &mut second_tabs]);
+            pane1_tabs.set(first_tabs);
             pane1_selected
                 .set(state.panes.first().and_then(|p| p.selected.clone()).unwrap_or_default());
-            let second = state.panes.get(1);
-            pane2_tabs.set(second.map(tabs_of).unwrap_or_default());
+            pane2_tabs.set(second_tabs);
             pane2_selected.set(second.and_then(|p| p.selected.clone()).unwrap_or_default());
             split_on.set(state.split);
-            divider.set(((state.pane_ratio as f32) * window_width).clamp(240., 900.));
+            divider.set(clamp_pane_size(
+                (state.pane_ratio as f32) * window_width,
+                false,
+                window_width,
+            ));
             commune_visible.set(state.commune_panel.visible);
             commune_placed.set(state.commune_panel.placement.is_some());
             communion_visible.set(state.communion_panel.visible);
@@ -607,33 +630,44 @@ fn build(cx: &mut zgx_desktop::WindowContext) {
 
     // Dual-form (§7.4): open a panel view as an independent pane — the same
     // view source the panel tabs use, so the presentations cannot drift.
-    let open_member_pane = {
-        let tabs = pane1_tabs.clone();
-        let selected = pane1_selected.clone();
-        Rc::new(move || {
-            let exists =
-                tabs.with_untracked(|list| list.iter().any(|tab| tab.kind == TabKind::Member));
-            if !exists {
-                tabs.update(|list| {
-                    list.push(UiTab { id: "commune-member".into(), kind: TabKind::Member })
-                });
+    // Singleton (CHG-057): member/history exist at most once across both
+    // panes — reopening selects the pane that already holds the instance
+    // (revealing the split when it lives in pane 2) instead of duplicating.
+    let open_singleton_pane = {
+        let pane1_tabs = pane1_tabs.clone();
+        let pane1_selected = pane1_selected.clone();
+        let pane2_tabs = pane2_tabs.clone();
+        let pane2_selected = pane2_selected.clone();
+        let split_on = split_on.clone();
+        Rc::new(move |kind: TabKind| {
+            let (tab, id) = match kind {
+                TabKind::History => (UiTab::history(), HISTORY_TAB_ID),
+                _ => (UiTab::member(), MEMBER_TAB_ID),
+            };
+            let first = pane1_tabs.with_untracked(|list| list.clone());
+            let second = pane2_tabs.with_untracked(|list| list.clone());
+            match singleton_pane(&[&first, &second], kind) {
+                Some(1) => {
+                    split_on.set(true);
+                    pane2_selected.set(id.to_string());
+                }
+                Some(_) => {
+                    pane1_selected.set(id.to_string());
+                }
+                None => {
+                    pane1_tabs.update(|list| list.push(tab));
+                    pane1_selected.set(id.to_string());
+                }
             }
-            selected.set("commune-member".to_string());
         })
     };
+    let open_member_pane = {
+        let open = open_singleton_pane.clone();
+        Rc::new(move || open(TabKind::Member))
+    };
     let open_history_pane = {
-        let tabs = pane1_tabs.clone();
-        let selected = pane1_selected.clone();
-        Rc::new(move || {
-            let exists =
-                tabs.with_untracked(|list| list.iter().any(|tab| tab.kind == TabKind::History));
-            if !exists {
-                tabs.update(|list| {
-                    list.push(UiTab { id: "commune-history".into(), kind: TabKind::History })
-                });
-            }
-            selected.set("commune-history".to_string());
-        })
+        let open = open_singleton_pane.clone();
+        Rc::new(move || open(TabKind::History))
     };
 
     // Open a real file into the view stack: read once (capped, honest on
@@ -747,6 +781,54 @@ fn build(cx: &mut zgx_desktop::WindowContext) {
             }
         })
     };
+
+    // Cross-pane dock (CHG-045 R-001): move — never copy — a tab between
+    // the two pane signals, mirroring `LayoutState::dock_tab` semantics so
+    // the gathered structure persists the docked layout (R-003). The
+    // terminal session is keyed by tab id and is untouched: docking a
+    // terminal tab never restarts its PTY.
+    let make_dock = |source_tabs: Signal<Vec<UiTab>>,
+                     source_selected: Signal<String>,
+                     target_tabs: Signal<Vec<UiTab>>,
+                     target_selected: Signal<String>|
+     -> DockTabFn {
+        Rc::new(move |id: String, before: Option<String>| {
+            let moved =
+                source_tabs.with_untracked(|list| list.iter().find(|tab| tab.id == id).cloned());
+            let Some(moved) = moved else {
+                return;
+            };
+            if target_tabs.with_untracked(|list| list.iter().any(|tab| tab.id == id)) {
+                return;
+            }
+            source_tabs.update(|list| list.retain(|tab| tab.id != id));
+            if source_selected.with_untracked(|s| *s == id) {
+                let next =
+                    source_tabs.with_untracked(|list| list.first().map(|tab| tab.id.clone()));
+                source_selected.set(next.unwrap_or_default());
+            }
+            target_tabs.update(|list| {
+                let at = before
+                    .as_deref()
+                    .and_then(|before| list.iter().position(|tab| tab.id == before))
+                    .unwrap_or(list.len());
+                list.insert(at, moved);
+            });
+            target_selected.set(id);
+        })
+    };
+    let dock_to_pane1 = make_dock(
+        pane2_tabs.clone(),
+        pane2_selected.clone(),
+        pane1_tabs.clone(),
+        pane1_selected.clone(),
+    );
+    let dock_to_pane2 = make_dock(
+        pane1_tabs.clone(),
+        pane1_selected.clone(),
+        pane2_tabs.clone(),
+        pane2_selected.clone(),
+    );
 
     let run_split = {
         let split_on = split_on.clone();
@@ -869,6 +951,91 @@ fn build(cx: &mut zgx_desktop::WindowContext) {
         move |id: &str| handle(id)
     });
 
+    // Context menus (CHG-043): one dispatch for every right-click menu.
+    // Items carry a command id from the same set the palette uses plus
+    // the target they were asked on; split ids go straight to
+    // `handle_cmd`, target-scoped ids resolve here. No second semantics.
+    let handle_menu: MenuActionFn = Rc::new({
+        let handle = handle_cmd.clone();
+        let book = book.clone();
+        let gather = gather.clone();
+        let apply = apply_structure.clone();
+        let sync = sync_book.clone();
+        let switch = switch_workspace.clone();
+        let renaming = renaming.clone();
+        let rename_name = rename_name.clone();
+        let terminals = terminals.clone();
+        let on_close = on_close.clone();
+        move |id: &str, target: &str| match id {
+            "split-right" | "split-down" => {
+                // Splitting acts on the visible structure: a workspace
+                // tab asked from the header switches first (a pane tab
+                // is already selected by its menu). Unknown targets are
+                // the current workspace, where switch is a no-op.
+                if book.borrow().entries().iter().any(|entry| entry.id == target) {
+                    switch(target.to_string());
+                }
+                handle(id);
+            }
+            "rename-workspace" => {
+                // Same inline rename the dropdown drives, including for
+                // an untitled workspace: switch, seed the field with the
+                // current name, open the rename row.
+                switch(target.to_string());
+                let name = book
+                    .borrow()
+                    .entries()
+                    .iter()
+                    .find(|entry| entry.id == target)
+                    .map(|entry| entry.name.clone())
+                    .unwrap_or_else(|| target.to_string());
+                rename_name.set(name);
+                renaming.set(true);
+            }
+            "close-workspace" => {
+                // `WorkspaceBook::close` refuses the last workspace and
+                // falls back to a neighbour for the current one; only a
+                // current close re-applies a structure.
+                let was_current = book.borrow().current() == target;
+                if was_current {
+                    let outgoing = gather();
+                    book.borrow_mut().set_layout(target, outgoing);
+                }
+                if book.borrow_mut().close(target) {
+                    if was_current {
+                        let current = book.borrow().current().to_string();
+                        let layout = book
+                            .borrow()
+                            .layout(&current)
+                            .cloned()
+                            .unwrap_or_else(LayoutState::fresh);
+                        apply(&layout);
+                    }
+                    sync();
+                }
+            }
+            "close-tab" => on_close(target.to_string()),
+            // Terminal actions are Ghostty binding actions on the asked
+            // session (copy/paste/clear); the backend owns the bytes.
+            "terminal-copy" => {
+                if let Some(session) = terminals.borrow().get(target) {
+                    session.term.binding("copy_to_clipboard");
+                }
+            }
+            "terminal-paste" => {
+                if let Some(session) = terminals.borrow().get(target) {
+                    session.term.binding("paste_from_clipboard");
+                }
+            }
+            "terminal-clear" => {
+                if let Some(session) = terminals.borrow().get(target) {
+                    session.term.binding("clear_screen");
+                }
+            }
+            _ => {}
+        }
+    });
+
     // ---- header --------------------------------------------------------
     let header = {
         let ws_entries_sig = ws_entries.clone();
@@ -877,10 +1044,10 @@ fn build(cx: &mut zgx_desktop::WindowContext) {
         let item_entries = ws_entries.clone();
         let pick_current = ws_current.clone();
         let pick = switch_workspace.clone();
+        let tab_menu = handle_menu.clone();
         let status = status.clone();
         let palette_open = palette_open.clone();
-        let window = cx.window.clone();
-        let maximized = cx.maximized.clone();
+        let controls = cx.window_info.controls.clone();
         row()
             .w_full()
             .h(tok::chrome::HEADER_HEIGHT as f32)
@@ -892,21 +1059,7 @@ fn build(cx: &mut zgx_desktop::WindowContext) {
                 tok::material::SURFACE_OPACITY,
             )))
             .backdrop_blur(tok::material::BLUR_MD_PX as f32)
-            .child(chrome::lights(
-                {
-                    let window = window.clone();
-                    Rc::new(move || window.set_minimized(true))
-                },
-                {
-                    let window = window.clone();
-                    let maximized = maximized.clone();
-                    Rc::new(move || window.set_maximized(!maximized.with_untracked(|m| *m)))
-                },
-                {
-                    let window = window.clone();
-                    Rc::new(move || window.close())
-                },
-            ))
+            .child(chrome::caption_inset(controls.clone(), true))
             .child(chrome::avatar_menu(
                 avatar_open,
                 Rc::new({
@@ -932,13 +1085,22 @@ fn build(cx: &mut zgx_desktop::WindowContext) {
                     let entries = item_entries.clone();
                     let current = pick_current.clone();
                     let pick = pick.clone();
+                    let menu = tab_menu.clone();
                     let name = entries
                         .with_untracked(|list| {
                             list.iter().find(|entry| entry.id == id).map(|entry| entry.name.clone())
                         })
                         .unwrap_or_else(|| id.clone());
                     let active = current.with_untracked(|c| *c == id);
-                    chrome::ws_tab(name, active, move || pick(id.clone()))
+                    let can_close = entries.with_untracked(|list| list.len() > 1);
+                    chrome::ws_tab(
+                        id.clone(),
+                        name,
+                        active,
+                        can_close,
+                        move || pick(id.clone()),
+                        menu,
+                    )
                 },
             ))
             .child(chrome::ws_dropdown(
@@ -973,25 +1135,11 @@ fn build(cx: &mut zgx_desktop::WindowContext) {
                     .text_color(rgb(crate::panes::tok_rgb(tok::color::FG_MUTED))),
                 ),
             )
-            .child({
-                // No native title bar (CHG-032): the header gap drags the
-                // window, and a double click toggles maximize.
-                let drag_window = window.clone();
-                let maximize_window = window.clone();
-                let maximized = maximized.clone();
-                div().grow().h_full().on_event(move |cx| {
-                    if let InputEvent::PointerDown { button: PointerButton::Primary, .. } =
-                        &cx.event
-                    {
-                        if cx.click_count() >= 2 {
-                            maximize_window.set_maximized(!maximized.with_untracked(|m| *m));
-                        } else {
-                            drag_window.drag_window();
-                        }
-                        cx.prevent_default();
-                    }
-                })
-            })
+            .child(
+                // CHG-059: the header gap is a native drag region; a double
+                // click zooms/minimizes as the platform setting says.
+                div().grow().h_full().window_drag(),
+            )
             .child({
                 let open_palette = palette_open.clone();
                 let activate: Rc<dyn Fn()> = Rc::new(move || {
@@ -1007,6 +1155,7 @@ fn build(cx: &mut zgx_desktop::WindowContext) {
                     activate,
                 )
             })
+            .child(chrome::caption_inset(controls, false))
     };
 
     // ---- body: commune singleton panel (left column) over the editor -----
@@ -1031,8 +1180,12 @@ fn build(cx: &mut zgx_desktop::WindowContext) {
             let split_on = split_on.clone();
             let split_vertical = split_vertical.clone();
             let divider = divider.clone();
+            let divider_v = divider_v.clone();
             let terminals = terminals.clone();
             let on_close = on_close.clone();
+            let on_menu = handle_menu.clone();
+            let dock_to_pane1 = dock_to_pane1.clone();
+            let dock_to_pane2 = dock_to_pane2.clone();
             let slots = slots.clone();
             let member_tab = member_tab.clone();
             let history_mode = history_mode.clone();
@@ -1042,26 +1195,48 @@ fn build(cx: &mut zgx_desktop::WindowContext) {
                             selected: Signal<String>,
                             terminals: &Terminals,
                             on_close: &CloseTabFn,
+                            on_menu: &MenuActionFn,
+                            on_dock: &DockTabFn,
                             slots: &ViewSlots| {
-                    column()
-                        .w_full()
-                        .h_full()
-                        .child(tab_strip(
-                            tabs.clone(),
-                            selected.clone(),
-                            Rc::new(|_| {}),
-                            on_close.clone(),
-                            Some(pane_title_row(
+                    dock_target(
+                        column()
+                            .w_full()
+                            .h_full()
+                            // CHG-058 R-004: a leaf must be able to shrink
+                            // below its content size, or the divider moves
+                            // but the pane (and its terminal) does not.
+                            .min_w(0.)
+                            .min_h(0.)
+                            .child(tab_strip(
+                                tabs.clone(),
                                 selected.clone(),
-                                terminals.clone(),
-                                slots.window_bounds.clone(),
-                            )),
-                        ))
-                        .child(
-                            leaf_content(tabs, selected, terminals.clone(), slots.clone())
+                                Rc::new(|_| {}),
+                                on_close.clone(),
+                                on_menu.clone(),
+                                on_dock.clone(),
+                                Some(pane_title_row(
+                                    selected.clone(),
+                                    terminals.clone(),
+                                    slots.window_bounds.clone(),
+                                )),
+                            ))
+                            .child(
+                                leaf_content(
+                                    tabs.clone(),
+                                    selected,
+                                    terminals.clone(),
+                                    slots.clone(),
+                                    on_menu.clone(),
+                                )
                                 .grow()
+                                .flex_basis(0.)
+                                .min_w(0.)
+                                .min_h(0.)
                                 .w_full(),
-                        )
+                            ),
+                        tabs,
+                        on_dock.clone(),
+                    )
                 };
                 let editor = switch(
                     {
@@ -1075,8 +1250,12 @@ fn build(cx: &mut zgx_desktop::WindowContext) {
                         let pane2_tabs = pane2_tabs.clone();
                         let pane2_selected = pane2_selected.clone();
                         let divider = divider.clone();
+                        let divider_v = divider_v.clone();
                         let terminals = terminals.clone();
                         let on_close = on_close.clone();
+                        let on_menu = on_menu.clone();
+                        let dock_to_pane1 = dock_to_pane1.clone();
+                        let dock_to_pane2 = dock_to_pane2.clone();
                         let slots = slots.clone();
                         move |(on, vertical): (bool, bool), _cx: &mut Context| {
                             let first = leaf(
@@ -1084,6 +1263,8 @@ fn build(cx: &mut zgx_desktop::WindowContext) {
                                 pane1_selected.clone(),
                                 &terminals,
                                 &on_close,
+                                &on_menu,
+                                &dock_to_pane1,
                                 &slots,
                             );
                             if !on {
@@ -1094,17 +1275,24 @@ fn build(cx: &mut zgx_desktop::WindowContext) {
                                 pane2_selected.clone(),
                                 &terminals,
                                 &on_close,
+                                &on_menu,
+                                &dock_to_pane2,
                                 &slots,
                             );
+                            // CHG-058 R-001/R-002: zgx `split`'s divider
+                            // drags and takes arrow keys; the limits keep
+                            // both panes usable (`min_rest` was missing,
+                            // so the second pane could be crushed shut)
+                            // and the label names the sized first pane.
+                            let limits = pane_split_limits(vertical);
                             split(
-                                divider.clone(),
+                                if vertical { divider_v.clone() } else { divider.clone() },
                                 SplitOptions {
                                     vertical,
-                                    min: if vertical { 140. } else { 240. },
-                                    max: if vertical { 640. } else { 900. },
-                                    label: Some(
-                                        if vertical { "下方高度" } else { "右侧宽度" }.to_string(),
-                                    ),
+                                    min: limits.min,
+                                    max: limits.max,
+                                    min_rest: limits.min_rest,
+                                    label: Some(pane_split_label(vertical).to_string()),
                                     ..Default::default()
                                 },
                                 first,
@@ -1121,6 +1309,8 @@ fn build(cx: &mut zgx_desktop::WindowContext) {
                     (true, false) => Some(commune_fade.wrap(panels::commune_panel_view(
                         member_tab.clone(),
                         history_mode.clone(),
+                        pane1_tabs.clone(),
+                        pane2_tabs.clone(),
                     ))),
                     (false, true) => Some(communion_fade.wrap(panels::communion_panel_view())),
                     (true, true) => Some(split(
@@ -1129,12 +1319,15 @@ fn build(cx: &mut zgx_desktop::WindowContext) {
                             vertical: true,
                             min: 160.,
                             max: 640.,
+                            min_rest: 160.,
                             label: Some("面板高度".to_string()),
                             ..Default::default()
                         },
                         commune_fade.wrap(panels::commune_panel_view(
                             member_tab.clone(),
                             history_mode.clone(),
+                            pane1_tabs.clone(),
+                            pane2_tabs.clone(),
                         )),
                         communion_fade.wrap(panels::communion_panel_view()),
                     )),
@@ -1147,6 +1340,9 @@ fn build(cx: &mut zgx_desktop::WindowContext) {
                             vertical: false,
                             min: 200.,
                             max: 420.,
+                            // The editor keeps a usable width (CHG-058
+                            // R-004): the panel divider stops short of it.
+                            min_rest: 480.,
                             label: Some("面板宽度".to_string()),
                             ..Default::default()
                         },
@@ -1158,10 +1354,20 @@ fn build(cx: &mut zgx_desktop::WindowContext) {
         },
     );
 
+    let root_maximized = cx.maximized.clone();
+    let root_fullscreen = cx.window_info.fullscreen.clone();
     let root = column()
         .w_full()
         .h_full()
         .rounded(tok::radius::LG as f32)
+        // CHG-059 R-004: maximized/fullscreen drops the rounded canvas so
+        // the corners never clip the glass against the screen edge; the
+        // platform rounds the restored window (DWM on Windows 11, AppKit
+        // on macOS) and the transparent canvas shapes the rest.
+        .reactive_style(move || {
+            let square = root_maximized.get() || root_fullscreen.get();
+            Styles::new().rounded(if square { 0. } else { tok::radius::LG as f32 })
+        })
         .overflow_hidden()
         .bg(rgb(crate::panes::tok_rgb(tok::color::BG_CANVAS)))
         .child(header)
@@ -1904,11 +2110,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             title: "Ridge Next".into(),
             width: 1280.,
             height: 800.,
-            // The header is entirely self-drawn (design-system §7, CHG-032):
-            // no native title bar, the three lights are the window controls.
-            decorations: false,
+            // CHG-059 (option A): frameless self-drawn header, with zgx
+            // supplying the OS window behaviour — `Titlebar::Inset` gives
+            // Windows caption buttons with Snap Layouts / system menu via
+            // WM_NCHITTEST, macOS native traffic lights inset over the
+            // header, and Linux desktop-ordered window buttons. macOS
+            // keeps decorations so AppKit owns its traffic lights (the
+            // pattern zgx's own examples use); elsewhere the window is
+            // frameless and zgx resizes it from its edges.
+            decorations: cfg!(target_os = "macos"),
+            titlebar: Titlebar::Inset,
+            // Caption buttons span the full header height on Windows.
+            caption_height: Some(tok::chrome::HEADER_HEIGHT as f64),
             // Whole-window rounded corners (CHG-049): a transparent window
-            // lets the root's rounded canvas shape the four corners.
+            // lets the root's rounded canvas shape the four corners;
+            // maximized/fullscreen squares it again (R-004, see root).
             transparent: true,
             ..Default::default()
         })

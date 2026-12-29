@@ -236,6 +236,33 @@ impl LoadOutcome {
 }
 
 impl LayoutState {
+    /// Cross-pane tab dock (CHG-045 R-001): move — never copy — `tab_id`
+    /// from pane `from` into pane `to`, inserted before `before` when that
+    /// tab lives in the target, appended otherwise. The target selects the
+    /// docked tab; the source falls back to its first remaining tab (or no
+    /// selection) when the docked tab was selected there. Returns `false`
+    /// without touching anything for a same-pane move (strip reorder owns
+    /// that), an unknown tab, or an out-of-range pane. Structure only: the
+    /// result persists through [`save`]/[`load`] unchanged (R-003).
+    pub fn dock_tab(&mut self, tab_id: &str, from: usize, to: usize, before: Option<&str>) -> bool {
+        if from == to || from >= self.panes.len() || to >= self.panes.len() {
+            return false;
+        }
+        let Some(position) = self.panes[from].tabs.iter().position(|tab| tab.id == tab_id) else {
+            return false;
+        };
+        let moved = self.panes[from].tabs.remove(position);
+        if self.panes[from].selected.as_deref() == Some(tab_id) {
+            self.panes[from].selected = self.panes[from].tabs.first().map(|tab| tab.id.clone());
+        }
+        let insert_at = before
+            .and_then(|id| self.panes[to].tabs.iter().position(|tab| tab.id == id))
+            .unwrap_or(self.panes[to].tabs.len());
+        self.panes[to].tabs.insert(insert_at, moved);
+        self.panes[to].selected = Some(tab_id.to_string());
+        true
+    }
+
     /// Fresh start: terminal-first single pane, minimal Dock set (Files/Search/
     /// Settings per D2-2), no split.
     pub fn fresh() -> Self {
@@ -366,6 +393,36 @@ mod tests {
             LoadOutcome::Default { raw: kept, .. } => assert_eq!(kept, raw),
             other => panic!("expected fallback, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn dock_tab_moves_between_panes_and_roundtrips() {
+        // CHG-045 R-001/R-003: dock is a move (source removes, target
+        // selects), and the docked structure survives save/load identical.
+        let mut state = sample_state();
+        assert!(state.dock_tab("f-b", 0, 1, Some("c-c")));
+        let source: Vec<&str> = state.panes[0].tabs.iter().map(|t| t.id.as_str()).collect();
+        assert_eq!(source, ["t-a"], "source pane removes the docked tab");
+        assert_eq!(state.panes[0].selected.as_deref(), Some("t-a"), "source falls back");
+        let target: Vec<&str> = state.panes[1].tabs.iter().map(|t| t.id.as_str()).collect();
+        assert_eq!(target, ["f-b", "c-c"], "inserted before the drop target, not copied");
+        assert_eq!(state.panes[1].selected.as_deref(), Some("f-b"), "target selects it");
+        let bytes = save(&state);
+        match load(&bytes) {
+            LoadOutcome::Restored(restored) => assert_eq!(*restored, state),
+            other => panic!("expected restore, got {other:?}"),
+        }
+        // Append form, emptying the source selection honestly.
+        assert!(state.dock_tab("t-a", 0, 1, None));
+        assert!(state.panes[0].tabs.is_empty());
+        assert_eq!(state.panes[0].selected, None);
+        assert_eq!(state.panes[1].selected.as_deref(), Some("t-a"));
+        // No-ops: same pane (strip reorder owns it), unknown tab, bad pane.
+        let before = state.clone();
+        assert!(!state.dock_tab("t-a", 1, 1, None));
+        assert!(!state.dock_tab("nope", 1, 0, None));
+        assert!(!state.dock_tab("t-a", 1, 9, None));
+        assert_eq!(state, before, "refused docks touch nothing");
     }
 
     #[test]

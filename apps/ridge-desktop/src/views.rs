@@ -326,8 +326,25 @@ pub struct ThemeSlots {
     pub note: String,
 }
 
-/// The Settings view bound to the live store (§4.3); ranges are clamped by
-/// `ridge_core::settings` on save.
+/// Settings sections (CHG-041, prototype ⑩): 终端 / 主题.
+const SECTION_TERMINAL: usize = 0;
+const SECTION_THEME: usize = 1;
+
+/// Parse a persisted numeric setting into the slider's value, clamped to
+/// the approved range; an unparseable store value falls back honestly to
+/// `fallback` instead of fabricating a position.
+fn range_value(raw: &str, min: f32, max: f32, fallback: f32) -> f32 {
+    raw.trim().parse::<f32>().map(|value| value.clamp(min, max)).unwrap_or(fallback)
+}
+
+/// The Settings view bound to the live store (§4.3, CHG-041): a 190px
+/// section nav （终端 / 主题， `state.selected` on the active entry) beside
+/// tokenised content. Font size / scrollback are 28px
+/// (`density.control.height`) zgx `slider` range controls whose numeric
+/// value echoes live and writes back into the persisted string signals, so
+/// the existing close-time save in `main.rs` lands them in settings.json;
+/// `ridge_core::settings` still clamps on save. The signature is unchanged:
+/// `panes::leaf_content` (outside CHG-041's allowed paths) is the caller.
 pub fn settings_view(
     font_size: Signal<String>,
     scrollback: Signal<String>,
@@ -336,30 +353,224 @@ pub fn settings_view(
     default_cwd: Signal<String>,
     themes: ThemeSlots,
 ) -> View {
+    component(move |cx| {
+        let runtime = cx.runtime();
+        let section = cx.state(SECTION_TERMINAL);
+        // Slider values bridge the persisted String signals (§4.3 ranges:
+        // font 8–32, scrollback 100–10000; defaults match ridge-core).
+        let font_num =
+            cx.state(range_value(&font_size.with_untracked(|value| value.clone()), 8., 32., 13.));
+        let scroll_num = cx.state(range_value(
+            &scrollback.with_untracked(|value| value.clone()),
+            100.,
+            10_000.,
+            2_000.,
+        ));
+        for (num, store) in
+            [(font_num.clone(), font_size.clone()), (scroll_num.clone(), scrollback.clone())]
+        {
+            cx.retain(runtime.effect(move || {
+                store.set(format!("{}", num.get().round() as i64));
+            }));
+        }
+        let nav = column()
+            .w(190.)
+            .gap(tok::space::S2 as f32)
+            .child(settings_nav_item("终端", SECTION_TERMINAL, section.clone()))
+            .child(settings_nav_item("主题", SECTION_THEME, section.clone()));
+        let content = switch(
+            {
+                let section = section.clone();
+                move || section.get()
+            },
+            move |active: usize, _cx: &mut Context| {
+                if active == SECTION_THEME {
+                    column()
+                        .w_full()
+                        .gap(tok::space::S5 as f32)
+                        .child(theme_row(themes.clone()))
+                        .child(ansi_swatches())
+                } else {
+                    column()
+                        .w_full()
+                        .gap(tok::space::S5 as f32)
+                        .child(range_row("字号", font_num.clone(), 8., 32., 1., "pt", false))
+                        // Honest labels (CHG-033): zgx's terminal API has no
+                        // scrollback field yet, and the font family reaches
+                        // the terminal through the theme's FONT_MONO token
+                        // (CHG-040), not through TerminalOptions.
+                        // Disabled until zgx exposes scrollback (CHG-042):
+                        // honest label plus the unified disabled style and
+                        // no pointer/keyboard response.
+                        .child(range_row(
+                            "scrollback · 待 zgx 接口，当前不生效",
+                            scroll_num.clone(),
+                            100.,
+                            10_000.,
+                            100.,
+                            "行",
+                            true,
+                        ))
+                        .child(setting_row(
+                            "终端字体族（空 = 默认）· 主题桥接后生效",
+                            font_family.clone(),
+                        ))
+                        .child(setting_row("默认 shell（空 = 登录 shell）", default_shell.clone()))
+                        .child(setting_row("默认 cwd（空 = home）", default_cwd.clone()))
+                }
+            },
+        );
+        column()
+            .w_full()
+            .h_full()
+            .p(tok::space::S7 as f32)
+            .gap(tok::space::S5 as f32)
+            .child(
+                text("设置")
+                    .text_size(tok::font::UI_SIZE_XL as f32)
+                    .text_color(rgb(fg(tok::color::FG_DEFAULT))),
+            )
+            .child(
+                text("终端设置集（§4.3）· 关闭时落盘 APPDATA/RidgeNext/settings.json")
+                    .text_size(tok::font::UI_SIZE_XS as f32)
+                    .text_color(rgb(fg(tok::color::FG_MUTED))),
+            )
+            .child(row().w_full().gap(tok::space::S6 as f32).child(nav).child(content.grow()))
+    })
+}
+
+/// One settings nav entry; the active section carries the `state.selected`
+/// wash (CHG-041 R-001), hover answers with `state.hover` via `hover_wash`.
+fn settings_nav_item(label: &str, target: usize, section: Signal<usize>) -> View {
+    let style_section = section.clone();
+    let click_section = section.clone();
+    let key_section = section;
+    let activate: Rc<dyn Fn()> = Rc::new(move || {
+        key_section.set(target);
+    });
+    let row_view = row()
+        .w_full()
+        .h(tok::density::CONTROL_HEIGHT as f32)
+        .px(tok::space::S4 as f32)
+        .items_center()
+        .rounded(tok::radius::MD as f32)
+        .reactive_style(move || {
+            if style_section.get() == target {
+                Styles::new().bg(rgba(crate::panes::tok_rgb_alpha(tok::state::SELECTED)))
+            } else {
+                Styles::new()
+            }
+        })
+        .hover(crate::panes::hover_wash)
+        .focusable(true)
+        .focus(crate::panes::focus_ring)
+        .child(
+            text(label)
+                .text_size(tok::font::UI_SIZE_SM as f32)
+                .text_color(rgb(fg(tok::color::FG_DEFAULT))),
+        )
+        .on_click(move || {
+            click_section.set(target);
+        });
+    crate::panes::key_activate(row_view, activate)
+}
+
+/// A numeric setting as a range control (CHG-041 R-002): zgx `slider` at
+/// `density.control.height` (28px), stepped, with the live value echoed
+/// beside it. The caller bridges `value` back into the persisted store.
+fn range_row(
+    name: &str,
+    value: Signal<f32>,
+    min: f32,
+    max: f32,
+    step: f32,
+    unit: &str,
+    disabled: bool,
+) -> View {
+    let echo = value.clone();
+    let unit = unit.to_string();
+    // Disabled rows (CHG-042): `state.disabled`底 + `fg.faint` 文本, and the
+    // slider takes no pointer or keyboard input (`disabled(true)` plus
+    // explicit `pointer_events(false)` / `focusable(false)`, R-002).
+    let label_color = if disabled { tok::color::FG_FAINT } else { tok::color::FG_DEFAULT };
+    let echo_color = if disabled { tok::color::FG_FAINT } else { tok::color::FG_MUTED };
+    let control = slider(name, value, min..=max)
+        .step(step)
+        .h(tok::density::CONTROL_HEIGHT as f32)
+        .grow()
+        .disabled(disabled)
+        .disabled_style(crate::panes::disabled_wash)
+        .pointer_events(!disabled)
+        .focusable(!disabled);
+    let row_view = row()
+        .w_full()
+        .gap(tok::space::S4 as f32)
+        .items_center()
+        .rounded(tok::radius::MD as f32)
+        .child(
+            text(name)
+                .text_size(tok::font::UI_SIZE_SM as f32)
+                .text_color(rgb(fg(label_color)))
+                .w(190.),
+        )
+        .child(control)
+        .child(
+            text_signal(move || format!("{} {unit}", echo.get().round() as i64))
+                .text_size(tok::font::UI_SIZE_SM as f32)
+                .text_color(rgb(fg(echo_color)))
+                .w(72.),
+        );
+    if disabled {
+        row_view.bg(rgba(crate::panes::tok_rgb_alpha(tok::state::DISABLED)))
+    } else {
+        row_view
+    }
+}
+
+/// The terminal 16-colour preview (CHG-041 R-003): two rows of eight
+/// swatches generated from `terminal::ANSI` on the terminal background,
+/// under a sample line in `terminal.fg`. Preview only — it never writes a
+/// theme (switching stays CHG-037/038's `theme_row`).
+fn ansi_swatches() -> View {
+    let mut grid = column().w_full().gap(tok::space::S2 as f32);
+    for row_index in 0..2 {
+        let mut strip = row().w_full().gap(tok::space::S2 as f32);
+        for column_index in 0..8 {
+            let color = tok::terminal::ANSI[row_index * 8 + column_index];
+            strip = strip.child(
+                div()
+                    .grow()
+                    .h(tok::density::CONTROL_HEIGHT as f32)
+                    .rounded(tok::radius::SM as f32)
+                    .border(1.)
+                    .border_color(rgb(fg(tok::color::BORDER_DEFAULT)))
+                    .bg(rgb(fg(color))),
+            );
+        }
+        grid = grid.child(strip);
+    }
     column()
         .w_full()
-        .h_full()
-        .p(tok::space::S7 as f32)
-        .gap(tok::space::S5 as f32)
+        .gap(tok::space::S3 as f32)
         .child(
-            text("设置")
-                .text_size(tok::font::UI_SIZE_XL as f32)
+            text("终端 16 色预览（terminal.ansi.0–15）")
+                .text_size(tok::font::UI_SIZE_SM as f32)
                 .text_color(rgb(fg(tok::color::FG_DEFAULT))),
         )
         .child(
-            text("终端设置集（§4.3）· 关闭时落盘 APPDATA/RidgeNext/settings.json")
-                .text_size(tok::font::UI_SIZE_XS as f32)
-                .text_color(rgb(fg(tok::color::FG_MUTED))),
+            column()
+                .w_full()
+                .p(tok::space::S5 as f32)
+                .gap(tok::space::S4 as f32)
+                .rounded(tok::radius::MD as f32)
+                .bg(rgb(fg(tok::terminal::BG)))
+                .child(
+                    text("Ridge 终端预览 · AaBbCc 0123")
+                        .text_size(tok::font::UI_SIZE_SM as f32)
+                        .text_color(rgb(fg(tok::terminal::FG))),
+                )
+                .child(grid),
         )
-        .child(setting_row("字号（8–32）", font_size))
-        // Honest labels (CHG-033): zgx's terminal API has no scrollback field
-        // yet, and the font family reaches the terminal through the theme's
-        // FONT_MONO token (CHG-040), not through TerminalOptions.
-        .child(setting_row("scrollback（100–10000）· 待 zgx 接口，当前不生效", scrollback))
-        .child(setting_row("终端字体族（空 = 默认）· 主题桥接后生效", font_family))
-        .child(setting_row("默认 shell（空 = 登录 shell）", default_shell))
-        .child(setting_row("默认 cwd（空 = home）", default_cwd))
-        .child(theme_row(themes))
 }
 
 /// Theme choice bound to the design-system §2 themes (`ridge-dark` plus the
@@ -378,7 +589,7 @@ fn theme_row(theme: ThemeSlots) -> View {
         let on_theme = on_theme.clone();
         let selected = active.with_untracked(|current| current == &id_for_state);
         let chip = button()
-            .h(28.)
+            .h(tok::density::CONTROL_HEIGHT as f32)
             .px(tok::space::S5 as f32)
             .rounded(tok::radius::MD as f32)
             .bg(if selected {
@@ -430,7 +641,7 @@ fn setting_row(name: &str, value: Signal<String>) -> View {
                 .text_color(rgb(fg(tok::color::FG_DEFAULT)))
                 .w(190.),
         )
-        .child(text_input(name, value).h(30.).grow())
+        .child(text_input(name, value).h(tok::density::CONTROL_HEIGHT as f32).grow())
 }
 
 #[cfg(test)]
@@ -466,6 +677,15 @@ mod tests {
         let names: Vec<_> = open.iter().map(|row| (row.depth, row.name.as_str())).collect();
         assert_eq!(names, vec![(0, "src"), (1, "main.rs"), (0, "README.md")]);
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn range_value_clamps_and_falls_back() {
+        assert_eq!(range_value("17", 8., 32., 13.), 17.);
+        assert_eq!(range_value("900", 8., 32., 13.), 32.);
+        assert_eq!(range_value("1", 100., 10_000., 2_000.), 100.);
+        assert_eq!(range_value("abc", 8., 32., 13.), 13.);
+        assert_eq!(tok::terminal::ANSI.len(), 16, "swatch grid is 2x8");
     }
 
     #[test]

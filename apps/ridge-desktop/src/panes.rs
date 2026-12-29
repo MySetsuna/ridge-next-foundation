@@ -19,15 +19,149 @@ use ridge_core::layout::{HistoryMode, TabKind};
 use ridge_ui::tokens as tok;
 use zgx::{
     compose::{Context, prelude::*},
-    input::{EventPhase, InputEvent, Key},
+    input::{DragPhase, EventPhase, InputEvent, Key},
     reactive::Signal,
-    scene::Color,
+    scene::{BoxShadow, Color, Transform},
     terminal::{Terminal, TerminalColors, TerminalOptions, terminal},
 };
 use zgx_desktop::{TaskSpawner, WindowBounds};
 
 pub type SelectTab = Rc<dyn Fn(String)>;
 pub type CloseTabFn = Rc<dyn Fn(String)>;
+/// One context-menu action: a command id from the single action set
+/// (`handle_cmd` in main, CHG-043 R-003) plus the target it was asked on
+/// (a tab id or a workspace id). Menus never invent their own semantics.
+pub type MenuActionFn = Rc<dyn Fn(&str, &str)>;
+/// Cross-pane dock (CHG-045 R-001): dock the dragged tab id into this
+/// pane, before the given tab when dropped on one, appended when dropped
+/// on the leaf/strip itself. Main owns both panes' signals and performs
+/// the move (source removes, target selects); the strip/leaf only ask.
+pub type DockTabFn = Rc<dyn Fn(String, Option<String>)>;
+
+/// Pane-resize limits (CHG-058 R-001/R-004): how small/large the sized
+/// (first) pane may get, and how much room the divider must always leave
+/// the other pane. Without `min_rest` the divider could be dragged until
+/// the second pane collapsed to nothing — its terminal grid crushed to a
+/// column and the leaf misaligned with the divider. The keyboard path
+/// (CHG-058 R-002) is zgx `split`'s own: the divider is focusable with
+/// `Role::Splitter`, arrow keys move it 10px (Shift: 100px), Home/End
+/// take it to these ends, and the label names what it sizes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PaneSplitLimits {
+    pub min: f32,
+    pub max: f32,
+    pub min_rest: f32,
+}
+
+/// The limits for one split direction: side-by-side panes keep at least
+/// 240px each (a usable terminal strip), stacked panes at least 140px.
+pub fn pane_split_limits(vertical: bool) -> PaneSplitLimits {
+    if vertical {
+        PaneSplitLimits { min: 140., max: 640., min_rest: 140. }
+    } else {
+        PaneSplitLimits { min: 240., max: 900., min_rest: 240. }
+    }
+}
+
+/// Clamp a divider position the way zgx `split` does while dragging:
+/// inside `[min, max]` and short of the other pane's `min_rest` (plus
+/// the 5px divider itself). A container too small for both minimums
+/// shrinks the sized pane to `min` rather than pushing the divider out
+/// of the window (R-004). NaN lands on `min`; +∞ (the End key)
+/// clamps to the far end like any overshoot.
+pub fn clamp_pane_size(size: f32, vertical: bool, container: f32) -> f32 {
+    let limits = pane_split_limits(vertical);
+    if size.is_nan() {
+        return limits.min;
+    }
+    let room = if container.is_finite() { container - limits.min_rest - 5. } else { f32::INFINITY };
+    size.min(limits.max).min(room).max(limits.min)
+}
+
+/// The divider's accessible name (CHG-058 R-002): `split` sizes the
+/// first pane, so the label names that pane — the old "右侧宽度/下方高度"
+/// named the pane that does *not* follow the divider value.
+pub fn pane_split_label(vertical: bool) -> &'static str {
+    if vertical { "上方高度" } else { "左侧宽度" }
+}
+
+/// Dock-preview glow (CHG-045 R-002): the one place design-system §3.7
+/// allows a glow — an accent shadow + border while a tab drag rests over
+/// this leaf, so the drop target is unmistakable before release.
+fn dock_glow(style: Styles) -> Styles {
+    let accent = tok_rgb(tok::color::ACCENT_DEFAULT);
+    style.border(2.).border_color(rgb(accent)).shadow(BoxShadow {
+        color: Color(
+            ((accent >> 16) & 0xff) as u8,
+            ((accent >> 8) & 0xff) as u8,
+            (accent & 0xff) as u8,
+            140,
+        ),
+        offset: Transform { x: 0., y: 0. },
+        blur_radius: 18.,
+        spread: 2.,
+    })
+}
+
+/// Wrap a pane leaf as a cross-pane dock target (CHG-045): accepts the
+/// same `String` tab-id payload the strip drags, shows the §3.7 glow
+/// preview while the drag rests over it, and on drop asks `on_dock` to
+/// move the tab here. Tabs already in this pane are refused — strip
+/// reorder owns those, and the glow never promises a no-op dock.
+pub fn dock_target(view: View, tabs: Signal<Vec<UiTab>>, on_dock: DockTabFn) -> View {
+    component(move |cx| {
+        let hovering = cx.state(false);
+        let over = hovering.clone();
+        let leave = hovering.clone();
+        let dropped = hovering.clone();
+        let style_state = hovering.clone();
+        let accept_tabs = tabs.clone();
+        let dock = on_dock.clone();
+        view.reactive_style(move || {
+            if style_state.get() { dock_glow(Styles::new()) } else { Styles::new() }
+        })
+        .on_event(move |cx| {
+            if cx.phase == EventPhase::Capture {
+                return;
+            }
+            let InputEvent::Drag(event) = &cx.event else {
+                return;
+            };
+            let Some(dragged) = event.payload.downcast_ref::<String>() else {
+                return;
+            };
+            let foreign =
+                accept_tabs.with_untracked(|list| !list.iter().any(|tab| &tab.id == dragged));
+            match event.phase {
+                DragPhase::Over if foreign => {
+                    over.set(true);
+                    cx.accept_drag();
+                }
+                DragPhase::Leave => {
+                    leave.set(false);
+                }
+                DragPhase::Drop if foreign && !cx.default_prevented() => {
+                    dropped.set(false);
+                    dock(dragged.clone(), None);
+                    cx.prevent_default();
+                    cx.stop_propagation();
+                }
+                _ => {}
+            }
+        })
+    })
+}
+
+/// A context-menu entry that dispatches `id` for `target` through the
+/// shared action set.
+pub fn menu_action_item(
+    label: &str,
+    id: &'static str,
+    target: String,
+    on_menu: MenuActionFn,
+) -> View {
+    menu_item(label.to_string()).on_click(move || on_menu(id, &target))
+}
 /// A live terminal session: the controller plus its retained event
 /// subscription — events (output/title/pwd/process) are both the shell's
 /// diagnostics and the smoke script's PTY evidence.
@@ -53,6 +187,62 @@ impl UiTab {
     pub fn file(id: impl Into<String>) -> Self {
         Self { id: id.into(), kind: TabKind::File }
     }
+    /// The singleton member pane tab (CHG-057): one fixed id, one instance.
+    pub fn member() -> Self {
+        Self { id: MEMBER_TAB_ID.into(), kind: TabKind::Member }
+    }
+    /// The singleton history pane tab (CHG-057): one fixed id, one instance.
+    pub fn history() -> Self {
+        Self { id: HISTORY_TAB_ID.into(), kind: TabKind::History }
+    }
+}
+
+/// Fixed tab id of the singleton member pane (CHG-057).
+pub const MEMBER_TAB_ID: &str = "commune-member";
+/// Fixed tab id of the singleton history pane (CHG-057).
+pub const HISTORY_TAB_ID: &str = "commune-history";
+
+/// The singleton kinds (CHG-057): member/history exist at most once across
+/// every pane, and while their pane is open the Commune panel yields its
+/// matching page instead of rendering a second instance.
+pub fn is_singleton_kind(kind: TabKind) -> bool {
+    matches!(kind, TabKind::Member | TabKind::History)
+}
+
+/// Whether any of the given tab lists already holds a tab of `kind` — the
+/// cross-pane singleton check the open actions run before inserting.
+pub fn has_tab_kind<'a>(lists: impl IntoIterator<Item = &'a [UiTab]>, kind: TabKind) -> bool {
+    lists.into_iter().any(|list| list.iter().any(|tab| tab.kind == kind))
+}
+
+/// Which pane (0-based) holds the singleton `kind`, if any. The open action
+/// selects that pane instead of creating a second instance.
+pub fn singleton_pane(lists: &[&[UiTab]], kind: TabKind) -> Option<usize> {
+    lists.iter().position(|list| list.iter().any(|tab| tab.kind == kind))
+}
+
+/// Drop duplicate singleton tabs across the pane lists, keeping the first
+/// occurrence (pane order, then tab order). Restored layouts that somehow
+/// carry two member/history tabs are normalized to one instance; every
+/// other tab is untouched. Returns how many duplicates were removed.
+pub fn dedupe_singletons(lists: &mut [&mut Vec<UiTab>]) -> usize {
+    let mut seen: Vec<TabKind> = Vec::new();
+    let mut removed = 0;
+    for list in lists.iter_mut() {
+        list.retain(|tab| {
+            if !is_singleton_kind(tab.kind) {
+                return true;
+            }
+            if seen.contains(&tab.kind) {
+                removed += 1;
+                false
+            } else {
+                seen.push(tab.kind);
+                true
+            }
+        });
+    }
+    removed
 }
 
 /// The visible label for a persisted tab — `TabRef` stores no label, so it is
@@ -183,6 +373,16 @@ pub fn focus_control(build: impl FnOnce() -> View + 'static, action: Rc<dyn Fn()
 /// Pointer hover wash (`state.hover`), merged over a view's own styles.
 pub fn hover_wash(style: Styles) -> Styles {
     style.bg(rgba(tok_rgb_alpha(tok::state::HOVER)))
+}
+
+/// Disabled wash (`state.disabled`底 + `fg.faint` 文本, CHG-042 R-001):
+/// the one disabled style every M01 control shares, merged over a view's
+/// own styles via zgx `disabled_style`. Pair with `.disabled(true)` so the
+/// control also takes no clicks or focus (R-002).
+pub fn disabled_wash(style: Styles) -> Styles {
+    style
+        .bg(rgba(tok_rgb_alpha(tok::state::DISABLED)))
+        .text_color(rgb(tok_rgb(tok::color::FG_FAINT)))
 }
 
 /// Pressed wash (`state.active`).
@@ -528,6 +728,8 @@ pub fn pane_title_row(
     .text_size(tok::font::UI_SIZE_XS as f32)
     .text_color(rgb(tok_rgb(tok::color::FG_MUTED)))
     .max_w(320.)
+    .min_w(0.)
+    .grow()
     .truncate()
 }
 
@@ -539,6 +741,8 @@ pub fn tab_strip(
     selected: Signal<String>,
     on_select: SelectTab,
     on_close: CloseTabFn,
+    on_menu: MenuActionFn,
+    on_dock: DockTabFn,
     trailing: Option<View>,
 ) -> View {
     let key_tabs = tabs.clone();
@@ -553,167 +757,227 @@ pub fn tab_strip(
         .items_center()
         .flex_nowrap()
         .overflow_hidden()
-        .child(keyed(
-            move || key_tabs.get().iter().map(|t| t.id.clone()).collect::<Vec<_>>(),
-            move |id: String, _cx: &mut Context| {
-                let lookup_tabs = item_tabs.clone();
-                let select_tabs = item_tabs.clone();
-                let drop_tabs = item_tabs.clone();
-                let style_selected = selected.clone();
-                let click_selected = selected.clone();
-                let close_selected = selected.clone();
-                let close_fn = on_close.clone();
-                let select_fn = on_select.clone();
-                let label = lookup_tabs
-                    .with_untracked(|list| list.iter().find(|tab| tab.id == id).map(label_for))
-                    .unwrap_or_else(|| id.clone());
-                let kind = lookup_tabs
-                    .with_untracked(|list| list.iter().find(|tab| tab.id == id).map(|tab| tab.kind))
-                    .unwrap_or(TabKind::Terminal);
-                let icon_path = match kind {
-                    TabKind::Terminal => crate::ui::ICON_TERMINAL,
-                    TabKind::File => crate::ui::ICON_FILE,
-                    TabKind::Chat => crate::ui::ICON_CHAT,
-                    _ => crate::ui::ICON_PEOPLE,
-                };
-                let drag_id = id.clone();
-                let drop_id = id.clone();
-                let close_id = id.clone();
-                let select_id = id.clone();
-                // Shared pointer/keyboard actions (CHG-035): select and close
-                // keep one semantics for click and Enter/Space.
-                let select_action: Rc<dyn Fn()> = {
-                    let on_select = select_fn.clone();
-                    let tabs = select_tabs.clone();
-                    let selected = click_selected.clone();
-                    let id = select_id.clone();
-                    Rc::new(move || {
-                        // A bubbled click after close must not reselect a
-                        // tab that no longer exists.
-                        if tabs.with_untracked(|list| list.iter().any(|tab| tab.id == id)) {
-                            selected.set(id.clone());
-                            on_select(id.clone());
-                        }
-                    })
-                };
-                let close_action: Rc<dyn Fn()> = {
-                    let on_close = close_fn.clone();
-                    let tabs_for_check = select_tabs.clone();
-                    let selected = close_selected.clone();
-                    let id = close_id.clone();
-                    Rc::new(move || {
-                        on_close(id.clone());
-                        // If the closed tab was selected, fall back to a
-                        // neighbour (target runs before bubble).
-                        let still = tabs_for_check
-                            .with_untracked(|list| list.iter().any(|tab| tab.id == id));
-                        if !still && selected.with_untracked(|s| *s == id) {
-                            let neighbour = tabs_for_check
-                                .with_untracked(|list| list.first().map(|tab| tab.id.clone()));
-                            if let Some(next) = neighbour {
-                                selected.set(next);
-                            }
-                        }
-                    })
-                };
-                let select_key = select_action.clone();
-                key_activate(
-                    row()
-                        .id(format!("tab-{id}"))
-                        .h(24.)
-                        .px(tok::space::S4 as f32)
-                        .gap(tok::space::S3 as f32)
-                        .items_center()
-                        .rounded(tok::radius::MD as f32)
-                        .reactive_style(selected_bg(style_selected.clone(), id.clone()))
-                        .hover(hover_wash)
-                        .focusable(true)
-                        .focus(focus_ring)
-                        .child({
-                            let selected = style_selected.clone();
+        .child(
+            row()
+                .gap(tok::space::S2 as f32)
+                .items_center()
+                .flex_nowrap()
+                .overflow_hidden()
+                .min_w(0.)
+                .flex_shrink(1.)
+                .child(keyed(
+                    move || key_tabs.get().iter().map(|t| t.id.clone()).collect::<Vec<_>>(),
+                    move |id: String, _cx: &mut Context| {
+                        let lookup_tabs = item_tabs.clone();
+                        let select_tabs = item_tabs.clone();
+                        let drop_tabs = item_tabs.clone();
+                        let dock_fn = on_dock.clone();
+                        let style_selected = selected.clone();
+                        let click_selected = selected.clone();
+                        let close_selected = selected.clone();
+                        let close_fn = on_close.clone();
+                        let select_fn = on_select.clone();
+                        let menu_fn = on_menu.clone();
+                        let label = lookup_tabs
+                            .with_untracked(|list| {
+                                list.iter().find(|tab| tab.id == id).map(label_for)
+                            })
+                            .unwrap_or_else(|| id.clone());
+                        let kind = lookup_tabs
+                            .with_untracked(|list| {
+                                list.iter().find(|tab| tab.id == id).map(|tab| tab.kind)
+                            })
+                            .unwrap_or(TabKind::Terminal);
+                        let icon_path = match kind {
+                            TabKind::Terminal => crate::ui::ICON_TERMINAL,
+                            TabKind::File => crate::ui::ICON_FILE,
+                            TabKind::Chat => crate::ui::ICON_CHAT,
+                            _ => crate::ui::ICON_PEOPLE,
+                        };
+                        let drag_id = id.clone();
+                        let drop_id = id.clone();
+                        let close_id = id.clone();
+                        let select_id = id.clone();
+                        // Shared pointer/keyboard actions (CHG-035): select and close
+                        // keep one semantics for click and Enter/Space.
+                        let select_action: Rc<dyn Fn()> = {
+                            let on_select = select_fn.clone();
+                            let tabs = select_tabs.clone();
+                            let selected = click_selected.clone();
                             let id = select_id.clone();
-                            let label = label.clone();
-                            switch(
-                                move || selected.get() == id,
-                                move |active: bool, _cx: &mut Context| {
-                                    let color = tok_rgb(if active {
-                                        tok::color::FG_DEFAULT
-                                    } else {
-                                        tok::color::FG_FAINT
+                            Rc::new(move || {
+                                // A bubbled click after close must not reselect a
+                                // tab that no longer exists.
+                                if tabs.with_untracked(|list| list.iter().any(|tab| tab.id == id)) {
+                                    selected.set(id.clone());
+                                    on_select(id.clone());
+                                }
+                            })
+                        };
+                        let close_action: Rc<dyn Fn()> = {
+                            let on_close = close_fn.clone();
+                            let tabs_for_check = select_tabs.clone();
+                            let selected = close_selected.clone();
+                            let id = close_id.clone();
+                            Rc::new(move || {
+                                on_close(id.clone());
+                                // If the closed tab was selected, fall back to a
+                                // neighbour (target runs before bubble).
+                                let still = tabs_for_check
+                                    .with_untracked(|list| list.iter().any(|tab| tab.id == id));
+                                if !still && selected.with_untracked(|s| *s == id) {
+                                    let neighbour = tabs_for_check.with_untracked(|list| {
+                                        list.first().map(|tab| tab.id.clone())
                                     });
-                                    row()
-                                        .gap(tok::space::S3 as f32)
-                                        .items_center()
-                                        .child(crate::ui::icon(icon_path, 13.0, color))
-                                        .child(
-                                            text(label.clone())
-                                                .text_size(tok::font::UI_SIZE_XS as f32)
-                                                .text_color(rgb(color)),
-                                        )
-                                },
-                            )
-                        })
-                        .child({
-                            let selected = style_selected.clone();
-                            let id = select_id.clone();
-                            switch(
-                                move || selected.get() == id,
-                                move |active: bool, _cx: &mut Context| {
-                                    if !active {
-                                        return div();
+                                    if let Some(next) = neighbour {
+                                        selected.set(next);
                                     }
-                                    let key = close_action.clone();
-                                    let click = close_action.clone();
-                                    key_activate(
-                                        div()
-                                            .id(format!("close-{close_id}"))
-                                            .w(14.)
-                                            .h(14.)
-                                            .rounded(tok::radius::SM as f32)
-                                            .items_center()
-                                            .child(crate::ui::close_icon())
-                                            .hover(hover_wash)
-                                            .focusable(true)
-                                            .focus(focus_ring)
-                                            .on_click(move || click()),
-                                        key,
-                                    )
-                                },
-                            )
-                        })
-                        .on_click(move || select_action())
-                        .on_drag(move || drag_id.clone())
-                        .drag_preview(|dragged: &String| {
-                            div()
+                                }
+                            })
+                        };
+                        let select_key = select_action.clone();
+                        // Right-click menu (CHG-043 R-001): the same command ids
+                        // the palette and workspace menu dispatch, targeted at
+                        // this tab. Split first selects the tab it was asked on.
+                        let menu_select = select_action.clone();
+                        let menu_id = id.clone();
+                        let tab_menu = move |_: &zgx::compose::ContextMenuEvent| {
+                            let split_right = menu_fn.clone();
+                            let split_down = menu_fn.clone();
+                            let close = menu_fn.clone();
+                            let select_right = menu_select.clone();
+                            let select_down = menu_select.clone();
+                            vec![
+                                menu_item("在右侧分割".to_string()).on_click({
+                                    let target = menu_id.clone();
+                                    move || {
+                                        select_right();
+                                        split_right("split-right", &target);
+                                    }
+                                }),
+                                menu_item("在下侧分割".to_string()).on_click({
+                                    let target = menu_id.clone();
+                                    move || {
+                                        select_down();
+                                        split_down("split-down", &target);
+                                    }
+                                }),
+                                menu_action_item("关闭 tab", "close-tab", menu_id.clone(), close),
+                            ]
+                        };
+                        key_activate(
+                            row()
+                                .id(format!("tab-{id}"))
+                                .h(24.)
+                                .shrink_0()
+                                .flex_nowrap()
                                 .px(tok::space::S4 as f32)
-                                .py(tok::space::S2 as f32)
+                                .gap(tok::space::S3 as f32)
+                                .items_center()
                                 .rounded(tok::radius::MD as f32)
-                                .bg(rgba(tok_rgb_alpha(tok::state::SELECTED)))
-                                .child(
-                                    text(dragged.clone()).text_size(tok::font::UI_SIZE_XS as f32),
-                                )
-                        })
-                        .on_drop(move |dragged: &String, _| {
-                            if dragged == &drop_id {
-                                return;
-                            }
-                            drop_tabs.update(|list| {
-                                let Some(from) = list.iter().position(|tab| tab.id == *dragged)
-                                else {
-                                    return;
-                                };
-                                let moved = list.remove(from);
-                                let to = list
-                                    .iter()
-                                    .position(|tab| tab.id == drop_id)
-                                    .unwrap_or(list.len());
-                                list.insert(to, moved);
-                            });
-                        }),
-                    select_key,
-                )
-            },
-        ));
+                                .reactive_style(selected_bg(style_selected.clone(), id.clone()))
+                                .hover(hover_wash)
+                                .focusable(true)
+                                .focus(focus_ring)
+                                .child({
+                                    let selected = style_selected.clone();
+                                    let id = select_id.clone();
+                                    let label = label.clone();
+                                    switch(
+                                        move || selected.get() == id,
+                                        move |active: bool, _cx: &mut Context| {
+                                            let color = tok_rgb(if active {
+                                                tok::color::FG_DEFAULT
+                                            } else {
+                                                tok::color::FG_FAINT
+                                            });
+                                            row()
+                                                .gap(tok::space::S3 as f32)
+                                                .items_center()
+                                                .child(crate::ui::icon(icon_path, 13.0, color))
+                                                .child(
+                                                    text(label.clone())
+                                                        .text_size(tok::font::UI_SIZE_XS as f32)
+                                                        .text_color(rgb(color)),
+                                                )
+                                        },
+                                    )
+                                })
+                                .child({
+                                    let selected = style_selected.clone();
+                                    let id = select_id.clone();
+                                    switch(
+                                        move || selected.get() == id,
+                                        move |active: bool, _cx: &mut Context| {
+                                            if !active {
+                                                return div();
+                                            }
+                                            let key = close_action.clone();
+                                            let click = close_action.clone();
+                                            key_activate(
+                                                div()
+                                                    .id(format!("close-{close_id}"))
+                                                    .w(14.)
+                                                    .h(14.)
+                                                    .rounded(tok::radius::SM as f32)
+                                                    .items_center()
+                                                    .child(crate::ui::close_icon())
+                                                    .hover(hover_wash)
+                                                    .focusable(true)
+                                                    .focus(focus_ring)
+                                                    .on_click(move || click()),
+                                                key,
+                                            )
+                                        },
+                                    )
+                                })
+                                .on_click(move || select_action())
+                                .context_menu(tab_menu)
+                                .on_drag(move || drag_id.clone())
+                                .drag_preview(|dragged: &String| {
+                                    div()
+                                        .px(tok::space::S4 as f32)
+                                        .py(tok::space::S2 as f32)
+                                        .rounded(tok::radius::MD as f32)
+                                        .bg(rgba(tok_rgb_alpha(tok::state::SELECTED)))
+                                        .child(
+                                            text(dragged.clone())
+                                                .text_size(tok::font::UI_SIZE_XS as f32),
+                                        )
+                                })
+                                .on_drop(move |dragged: &String, _| {
+                                    if dragged == &drop_id {
+                                        return;
+                                    }
+                                    // Cross-pane dock (CHG-045 R-001): a tab that
+                                    // is not in this strip docks before this tab;
+                                    // strip reorder behaviour is unchanged.
+                                    let foreign = drop_tabs.with_untracked(|list| {
+                                        !list.iter().any(|tab| &tab.id == dragged)
+                                    });
+                                    if foreign {
+                                        dock_fn(dragged.clone(), Some(drop_id.clone()));
+                                        return;
+                                    }
+                                    drop_tabs.update(|list| {
+                                        let Some(from) =
+                                            list.iter().position(|tab| tab.id == *dragged)
+                                        else {
+                                            return;
+                                        };
+                                        let moved = list.remove(from);
+                                        let to = list
+                                            .iter()
+                                            .position(|tab| tab.id == drop_id)
+                                            .unwrap_or(list.len());
+                                        list.insert(to, moved);
+                                    });
+                                }),
+                            select_key,
+                        )
+                    },
+                )),
+        );
     let new_tabs = new_tab_tabs;
     let new_selected = new_tab_selected;
     let new_tab_action: Rc<dyn Fn()> = Rc::new(move || {
@@ -735,6 +999,7 @@ pub fn tab_strip(
             div()
                 .w(24.)
                 .h(24.)
+                .shrink_0()
                 .rounded(tok::radius::SM as f32)
                 .items_center()
                 .justify_center()
@@ -744,7 +1009,16 @@ pub fn tab_strip(
         new_tab_action,
     ));
     match trailing {
-        Some(view) => strip.child(div().grow()).child(view),
+        Some(view) => strip.child(
+            row()
+                .grow()
+                .min_w(0.)
+                .flex_nowrap()
+                .overflow_hidden()
+                .justify_end()
+                .items_center()
+                .child(view),
+        ),
         None => strip,
     }
 }
@@ -797,6 +1071,44 @@ pub struct ViewSlots {
     pub theme_entries: Rc<HashMap<String, ridge_core::settings::ThemeEntry>>,
 }
 
+/// The command line a terminal session starts with (CHG-060 R-001/R-002).
+///
+/// zgx on Windows hands `command` to ConPTY as a raw command line, so
+/// arguments ride along. The stock default (empty setting) used to fall
+/// through to zgx's `powershell.exe -NoLogo`: Windows PowerShell 5.1 with
+/// the machine execution policy, which on a stock client is `Restricted`
+/// and refuses every `.ps1`. Prefer PowerShell 7 when it is installed and
+/// always pass `-ExecutionPolicy RemoteSigned` so local scripts run while
+/// downloaded ones still need a signature. A bare `pwsh`/`powershell`
+/// setting gets the same treatment; anything with its own arguments (or a
+/// different shell such as `cmd`) is respected verbatim.
+pub fn shell_command(setting: &str, pwsh_on_path: bool) -> String {
+    let text = setting.trim();
+    if text.is_empty() {
+        return if pwsh_on_path {
+            "pwsh.exe -NoLogo -ExecutionPolicy RemoteSigned".to_string()
+        } else {
+            "powershell.exe -NoLogo -ExecutionPolicy RemoteSigned".to_string()
+        };
+    }
+    let program =
+        text.trim_matches('"').rsplit(['\\', '/']).next().unwrap_or(text).to_ascii_lowercase();
+    let bare_powershell =
+        matches!(program.as_str(), "pwsh" | "pwsh.exe" | "powershell" | "powershell.exe")
+            && text.to_ascii_lowercase().ends_with(&program);
+    if bare_powershell {
+        format!("{text} -NoLogo -ExecutionPolicy RemoteSigned")
+    } else {
+        text.to_string()
+    }
+}
+
+/// Whether `pwsh.exe` resolves on `PATH` (the stock-shell probe above).
+fn pwsh_on_path() -> bool {
+    std::env::var_os("PATH")
+        .is_some_and(|path| std::env::split_paths(&path).any(|dir| dir.join("pwsh.exe").is_file()))
+}
+
 /// The active tab's content: a real PTY for terminal tabs, the IA v3 tool
 /// views (files / search / settings), file contents and honest placeholders.
 /// A terminal session is created on first show — honoring the persisted font
@@ -807,6 +1119,7 @@ pub fn leaf_content(
     selected: Signal<String>,
     terminals: Terminals,
     slots: ViewSlots,
+    on_menu: MenuActionFn,
 ) -> View {
     switch(
         move || selected.get(),
@@ -823,10 +1136,11 @@ pub fn leaf_content(
                         .font_size
                         .with_untracked(|value| value.parse::<f32>().ok())
                         .map(|size| size.clamp(8., 32.));
-                    let command = slots.default_shell.with_untracked(|value| {
-                        let text = value.trim();
-                        if text.is_empty() { None } else { Some(text.to_string()) }
-                    });
+                    // CHG-060: always an explicit command line - pwsh
+                    // preferred, scripts runnable (see `shell_command`).
+                    let command = slots
+                        .default_shell
+                        .with_untracked(|value| shell_command(value, pwsh_on_path()));
                     let working_directory = slots.default_cwd.with_untracked(|value| {
                         let text = value.trim();
                         if text.is_empty() { None } else { Some(PathBuf::from(text)) }
@@ -837,10 +1151,16 @@ pub fn leaf_content(
                             let created = Terminal::new(
                                 &cx.runtime(),
                                 TerminalOptions {
-                                    command,
+                                    command: Some(command),
                                     working_directory,
                                     font_size,
-                                    ..Default::default()
+                                    // Nested `powershell -File x.ps1` from
+                                    // inside the pane inherits the same
+                                    // script policy (CHG-060 R-001).
+                                    env: vec![(
+                                        "PSExecutionPolicyPreference".to_string(),
+                                        "RemoteSigned".to_string(),
+                                    )],
                                 },
                             );
                             // Design-system §1.4 terminal surface colors (CHG-033),
@@ -861,11 +1181,54 @@ pub fn leaf_content(
                         }
                         map.get(&id).expect("just inserted").term.clone()
                     };
+                    // Right-click menu (CHG-043 R-002): copy/paste/clear
+                    // are Ghostty binding actions on this session, close
+                    // is the tab close path; all dispatch by command id.
+                    // The menu only asks — PTY bytes stay the backend's.
+                    let menu_fn = on_menu.clone();
+                    let menu_id = id.clone();
+                    // CHG-058 R-003/R-004: the terminal must shrink and
+                    // grow with its pane — `flex_basis(0)` + zero minimums
+                    // stop the flex column from holding it at its
+                    // content size, so zgx-terminal's observe_size sees
+                    // every pane resize and syncs the PTY grid (columns/
+                    // rows) to the new size, reflowing output.
                     terminal(&term)
                         .id(format!("term-{id}"))
                         .w_full()
                         .grow()
+                        .flex_basis(0.)
+                        .min_w(0.)
+                        .min_h(0.)
                         .rounded(tok::radius::MD as f32)
+                        .context_menu(move |_: &zgx::compose::ContextMenuEvent| {
+                            vec![
+                                menu_action_item(
+                                    "复制",
+                                    "terminal-copy",
+                                    menu_id.clone(),
+                                    menu_fn.clone(),
+                                ),
+                                menu_action_item(
+                                    "粘贴",
+                                    "terminal-paste",
+                                    menu_id.clone(),
+                                    menu_fn.clone(),
+                                ),
+                                menu_action_item(
+                                    "清屏",
+                                    "terminal-clear",
+                                    menu_id.clone(),
+                                    menu_fn.clone(),
+                                ),
+                                menu_action_item(
+                                    "关闭终端",
+                                    "close-tab",
+                                    menu_id.clone(),
+                                    menu_fn.clone(),
+                                ),
+                            ]
+                        })
                 }
                 TabKind::File if id == "settings" => crate::views::settings_view(
                     slots.font_size.clone(),
@@ -1016,5 +1379,108 @@ mod tests {
         // Tokens the theme does not name fall back to the design baseline.
         assert_eq!(themed.foreground.map(hex).as_deref(), Some(tok::terminal::FG));
         assert_eq!(themed.ansi[0].map(hex).as_deref(), Some(tok::terminal::ANSI[0]));
+    }
+
+    #[test]
+    fn singleton_kinds_are_member_and_history_only() {
+        assert!(is_singleton_kind(TabKind::Member));
+        assert!(is_singleton_kind(TabKind::History));
+        for kind in [TabKind::Terminal, TabKind::File, TabKind::Chat, TabKind::Communion] {
+            assert!(!is_singleton_kind(kind), "{kind:?} is not a singleton");
+        }
+        assert_eq!(UiTab::member(), UiTab { id: MEMBER_TAB_ID.into(), kind: TabKind::Member });
+        assert_eq!(UiTab::history(), UiTab { id: HISTORY_TAB_ID.into(), kind: TabKind::History });
+    }
+
+    #[test]
+    fn singleton_lookup_spans_both_panes() {
+        let pane1 = vec![UiTab::terminal("terminal-1")];
+        let pane2 = vec![UiTab::member()];
+        assert!(has_tab_kind([pane1.as_slice(), pane2.as_slice()], TabKind::Member));
+        assert!(!has_tab_kind([pane1.as_slice(), pane2.as_slice()], TabKind::History));
+        assert_eq!(singleton_pane(&[&pane1, &pane2], TabKind::Member), Some(1));
+        assert_eq!(singleton_pane(&[&pane1, &pane2], TabKind::History), None);
+    }
+
+    #[test]
+    fn dedupe_singletons_keeps_first_instance_across_panes() {
+        let mut pane1 = vec![UiTab::terminal("terminal-1"), UiTab::member(), UiTab::history()];
+        let mut pane2 = vec![UiTab::member(), UiTab::terminal("terminal-2"), UiTab::history()];
+        let removed = dedupe_singletons(&mut [&mut pane1, &mut pane2]);
+        assert_eq!(removed, 2);
+        assert_eq!(pane1.len(), 3, "first instances stay");
+        assert_eq!(pane2, vec![UiTab::terminal("terminal-2")], "later duplicates go");
+        // Idempotent: a normalized layout loses nothing more.
+        assert_eq!(dedupe_singletons(&mut [&mut pane1, &mut pane2]), 0);
+    }
+
+    #[test]
+    fn dedupe_singletons_never_touches_ordinary_tabs() {
+        let mut pane1 = vec![UiTab::terminal("terminal-1"), UiTab::terminal("terminal-1")];
+        let mut pane2 = vec![UiTab::file("settings"), UiTab::file("settings")];
+        assert_eq!(dedupe_singletons(&mut [&mut pane1, &mut pane2]), 0);
+        assert_eq!(pane1.len() + pane2.len(), 4);
+    }
+    #[test]
+    fn pane_split_limits_keep_both_panes_usable() {
+        // CHG-058 R-001/R-004: each direction bounds the sized pane and
+        // reserves the same minimum for the other pane, so neither side
+        // can be dragged shut.
+        let side = pane_split_limits(false);
+        assert_eq!((side.min, side.max, side.min_rest), (240., 900., 240.));
+        let stacked = pane_split_limits(true);
+        assert_eq!((stacked.min, stacked.max, stacked.min_rest), (140., 640., 140.));
+        assert_eq!(pane_split_label(false), "左侧宽度");
+        assert_eq!(pane_split_label(true), "上方高度");
+    }
+
+    #[test]
+    fn clamp_pane_size_respects_min_max_and_the_other_pane() {
+        // Inside the range: unchanged. Past either end: the end.
+        assert_eq!(clamp_pane_size(500., false, 1280.), 500.);
+        assert_eq!(clamp_pane_size(100., false, 1280.), 240.);
+        assert_eq!(clamp_pane_size(2000., false, 1600.), 900.);
+        // The other pane keeps its 240px (+ 5px divider): in a 1000px
+        // container the divider stops at 755, not at the 900 max.
+        assert_eq!(clamp_pane_size(900., false, 1000.), 755.);
+        assert_eq!(clamp_pane_size(900., true, 800.), 640.);
+        // A container too small for both minimums: the sized pane takes
+        // its minimum and the divider stays in the window.
+        assert_eq!(clamp_pane_size(500., false, 400.), 240.);
+        // NaN is the minimum, never a NaN layout; +∞ (End key) takes
+        // the far end the container allows.
+        assert_eq!(clamp_pane_size(f32::NAN, false, 1280.), 240.);
+        assert_eq!(clamp_pane_size(f32::INFINITY, true, 800.), 640.);
+        assert_eq!(clamp_pane_size(f32::INFINITY, false, 1000.), 755.);
+    }
+
+    #[test]
+    fn stock_shell_prefers_pwsh_and_runs_scripts() {
+        // CHG-060 R-001: empty setting = pwsh 7 when installed, else 5.1;
+        // either way local .ps1 files run (RemoteSigned, not Restricted).
+        assert_eq!(shell_command("", true), "pwsh.exe -NoLogo -ExecutionPolicy RemoteSigned");
+        assert_eq!(
+            shell_command("  ", false),
+            "powershell.exe -NoLogo -ExecutionPolicy RemoteSigned"
+        );
+    }
+
+    #[test]
+    fn bare_powershell_setting_gains_script_policy() {
+        assert_eq!(shell_command("pwsh", false), "pwsh -NoLogo -ExecutionPolicy RemoteSigned");
+        assert_eq!(
+            shell_command(r"C:\Program Files\PowerShell\7\pwsh.exe", false),
+            r"C:\Program Files\PowerShell\7\pwsh.exe -NoLogo -ExecutionPolicy RemoteSigned"
+        );
+    }
+
+    #[test]
+    fn custom_shell_command_is_respected_verbatim() {
+        // Own arguments, cmd, and other shells pass through untouched
+        // (CHG-060 R-002: cmd scripts keep their own semantics).
+        assert_eq!(shell_command("pwsh -NoProfile", true), "pwsh -NoProfile");
+        assert_eq!(shell_command("cmd", true), "cmd");
+        assert_eq!(shell_command("cmd.exe /K", true), "cmd.exe /K");
+        assert_eq!(shell_command("wsl.exe", true), "wsl.exe");
     }
 }
