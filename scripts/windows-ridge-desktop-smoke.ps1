@@ -97,6 +97,7 @@ public static class RidgeSmokeWin32 {
     public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
 
     const uint INPUT_KEYBOARD = 1;
+    const uint KEYEVENTF_EXTENDEDKEY = 0x0001;
     const uint KEYEVENTF_KEYUP = 0x0002;
     const uint KEYEVENTF_UNICODE = 0x0004;
 
@@ -125,7 +126,15 @@ public static class RidgeSmokeWin32 {
         input.type = INPUT_KEYBOARD;
         input.ki.wVk = vk;
         input.ki.wScan = (ushort)MapVirtualKeyW(vk, 0);
-        input.ki.dwFlags = up ? KEYEVENTF_KEYUP : 0;
+        // Navigation keys are extended keys on a real keyboard: without
+        // KEYEVENTF_EXTENDEDKEY the scan code (e.g. Up = 0x48) is the
+        // numpad key, and winit derives Numpad8 instead of ArrowUp, so the
+        // terminal never sees an arrow (CHG-063 history recall).
+        bool extended = vk == 0x21 || vk == 0x22 || vk == 0x23 || vk == 0x24
+            || (vk >= 0x25 && vk <= 0x28) || vk == 0x2D || vk == 0x2E
+            || vk == 0xA3 || vk == 0xA5 || vk == 0x6F;
+        input.ki.dwFlags = (up ? KEYEVENTF_KEYUP : 0)
+            | (extended ? KEYEVENTF_EXTENDEDKEY : 0);
         return input;
     }
 
@@ -302,14 +311,16 @@ try {
     Write-Host 'RUNTIME backspace: corrected line executed'
 
     # R-003: Up-arrow recalls history - re-running the marker command must
-    # produce a second TitleChanged for it.
-    Send-TerminalLine "`$Host.UI.RawUI.WindowTitle='RIDGE_HIST_OK'" 'RIDGE_HIST_OK' 'history: seed command ran'
-    $histBefore = ([regex]::Matches((Read-AppLog), 'RIDGE_HIST_OK')).Count
+    # produce a second TitleChanged for it. The seed toggles the title:
+    # TitleChanged only fires on a change, so re-setting the same title on
+    # recall would emit no event and the step could never pass (CHG-063;
+    # a PSReadLine buffer probe proved recall itself works).
+    Send-TerminalLine "`$Host.UI.RawUI.WindowTitle=if(`$Host.UI.RawUI.WindowTitle -eq 'RIDGE_HIST_OK'){'RIDGE_HIST_OK2'}else{'RIDGE_HIST_OK'}" 'RIDGE_HIST_OK' 'history: seed command ran'
     Ensure-Foreground $hwnd
     [RidgeSmokeWin32]::Chord(0x26)
     Start-Sleep -Milliseconds 250
     [RidgeSmokeWin32]::Chord(0x0D)
-    Wait-Until { ([regex]::Matches((Read-AppLog), 'RIDGE_HIST_OK')).Count -gt $histBefore } 'history recall re-ran the command' 20
+    Wait-Until { (Read-AppLog) -match 'RIDGE_HIST_OK2' } 'history recall re-ran the command' 20
     Write-Host 'RUNTIME history: Up-arrow recalled and re-ran the command'
 
     # R-003: clipboard paste (Ctrl+V) lands as input and runs.
