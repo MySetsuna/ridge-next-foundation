@@ -46,6 +46,58 @@ pub struct RemoteState {
     // Accept tab (session-scoped preferences until the gateway lands).
     pub gate_lan: Signal<bool>,
     pub gate_public: Signal<bool>,
+    /// Kernel cloud-probe projection (CHG-064): real ridge-cloud health
+    /// result or the honest unreachable reason; never a fabricated online.
+    pub cloud_status: Signal<String>,
+    /// Kernel enrollment projection (CHG-065): paired account/device/public
+    /// entry from persisted credentials, or the honest not-enrolled stage.
+    /// Never carries the device token.
+    pub account_status: Signal<String>,
+    /// Kernel signaling projection (CHG-066): host WS state line from
+    /// ridge-kernel; not-enrolled reads honestly, never fabricated online.
+    pub signal_status: Signal<String>,
+    /// Kernel controller projection (CHG-068): real GET /devices result
+    /// lines joined, or the honest not-logged-in empty state. Never a
+    /// fabricated device or online flag.
+    pub devices_status: Signal<String>,
+    /// Controller session status line from the kernel thread (CHG-068);
+    /// only ever a projection of real signaling/E2EE state.
+    pub controller_status: Signal<String>,
+    /// Connect intent sink: the panel asks, the kernel thread owns the
+    /// connection (§3.8). Argument is the device name from the address
+    /// field / device list.
+    pub on_connect: Rc<dyn Fn(String)>,
+    /// Login form (CHG-069): email + masked password signals; the intent
+    /// goes to the kernel thread, which owns login + persistence (§3.8).
+    /// The password is cleared on submit and never projected or logged.
+    pub login_email: Signal<String>,
+    pub login_password: Signal<String>,
+    /// Kernel login projection: persisted-session status or login result.
+    pub login_status: Signal<String>,
+    /// Runtime-discovery projection (CHG-069): which entry hosts the
+    /// kernel status service, or the honest absent/stale/mismatch line.
+    pub discovery_status: Signal<String>,
+    /// Login intent sink: (email, password) to the kernel thread.
+    pub on_login: Rc<dyn Fn(String, String)>,
+    // Workspace-share (CHG-070): send-side form + honest projections.
+    pub share_grantee: Signal<String>,
+    pub share_workspace: Signal<String>,
+    pub share_grant_id: Signal<String>,
+    /// Sent-shares projection from the kernel thread (or not-logged-in).
+    pub share_status: Signal<String>,
+    /// Received-shares projection (shared-with-me).
+    pub shared_with_me: Signal<String>,
+    /// Share intents to the kernel thread: (kind, a, b) =
+    /// ("create", grantee, workspace_uuid) / ("revoke", grant_id, "") /
+    /// ("refresh", "", "").
+    pub on_share: Rc<dyn Fn(String, String, String)>,
+    /// Remote terminal view (CHG-070): rendered controller output text
+    /// from the kernel adapter, plus the input line back to it.
+    pub remote_output: Signal<String>,
+    pub remote_input: Signal<String>,
+    pub on_remote_input: Rc<dyn Fn(String)>,
+    /// LAN gate projection (CHG-070): honest not-listening stage.
+    pub lan_status: Signal<String>,
 }
 
 fn label(content: &str) -> View {
@@ -77,6 +129,21 @@ fn empty_row(content: &str) -> View {
         .bg(rgba(tok_rgb_alpha(tok::state::HOVER)))
         .child(
             text(content)
+                .text_size(tok::font::UI_SIZE_XS as f32)
+                .text_color(rgb(tok_rgb(tok::color::FG_FAINT))),
+        )
+}
+
+/// Device-list projection row: real kernel lines or honest empty state.
+fn empty_row_signal(content: Signal<String>) -> View {
+    row()
+        .w_full()
+        .px(tok::space::S5 as f32)
+        .py(tok::space::S4 as f32)
+        .rounded(tok::radius::MD as f32)
+        .bg(rgba(tok_rgb_alpha(tok::state::HOVER)))
+        .child(
+            text_signal(move || content.get())
                 .text_size(tok::font::UI_SIZE_XS as f32)
                 .text_color(rgb(tok_rgb(tok::color::FG_FAINT))),
         )
@@ -119,6 +186,202 @@ fn input(placeholder: &str, value: Signal<String>, wide: bool) -> View {
     if wide { field.grow() } else { field.w(96.) }
 }
 
+/// Minimal login form (CHG-069): email + masked password + login button.
+/// The kernel thread performs login and persists the user JWT in the
+/// desktop kernel data directory; the panel only projects the result.
+fn login_section(state: &RemoteState) -> View {
+    let email = state.login_email.clone();
+    let password = state.login_password.clone();
+    let login_status = state.login_status.clone();
+    let on_login = state.on_login.clone();
+    let email_for_submit = state.login_email.clone();
+    let password_for_submit = state.login_password.clone();
+    column()
+        .w_full()
+        .gap(tok::space::S4 as f32)
+        .p(tok::space::S5 as f32)
+        .rounded(tok::radius::LG as f32)
+        .bg(rgba(tok_rgb_alpha(tok::state::HOVER)))
+        .border(1.)
+        .border_color(rgb(tok_rgb(tok::color::BORDER_DEFAULT)))
+        .child(heading("账号登录"))
+        .child(
+            row()
+                .w_full()
+                .gap(tok::space::S4 as f32)
+                .items_center()
+                .child(input("邮箱", email, true))
+                .child(text_input("密码", password).secure(true).h(30.).grow())
+                .child(
+                    button()
+                        .h(30.)
+                        .px(tok::space::S5 as f32)
+                        .rounded(tok::radius::MD as f32)
+                        .bg(rgba(tok_rgb_alpha(tok::state::SELECTED)))
+                        .child(text("登录").text_size(tok::font::UI_SIZE_SM as f32))
+                        .on_click(move || {
+                            let email = email_for_submit.with_untracked(|e| e.trim().to_string());
+                            let password = password_for_submit.with_untracked(|p| p.clone());
+                            // Clear immediately: the password lives only
+                            // in the kernel thread's login request.
+                            password_for_submit.set(String::new());
+                            if !email.is_empty() && !password.is_empty() {
+                                on_login(email, password);
+                            }
+                        }),
+                ),
+        )
+        .child({
+            text_signal(move || login_status.get())
+                .text_size(tok::font::UI_SIZE_XS as f32)
+                .text_color(rgb(tok_rgb(tok::color::FG_MUTED)))
+        })
+}
+
+/// Workspace-share send side (CHG-070, §4.5): invite form + sent/received
+/// projections. The kernel thread owns the cloud calls; unlogged-in reads
+/// honestly from the projection, never a fabricated share.
+fn share_section(state: &RemoteState) -> View {
+    let grantee = state.share_grantee.clone();
+    let workspace = state.share_workspace.clone();
+    let grant_id = state.share_grant_id.clone();
+    let share_status = state.share_status.clone();
+    let shared_with_me = state.shared_with_me.clone();
+    let on_share = state.on_share.clone();
+    let grantee_submit = state.share_grantee.clone();
+    let workspace_submit = state.share_workspace.clone();
+    let grant_submit = state.share_grant_id.clone();
+    let on_share_create = on_share.clone();
+    let on_share_revoke = on_share.clone();
+    column()
+        .w_full()
+        .gap(tok::space::S4 as f32)
+        .p(tok::space::S5 as f32)
+        .rounded(tok::radius::LG as f32)
+        .bg(rgba(SHARE_GROUP_BG))
+        .border(1.)
+        .border_color(rgb(tok_rgb(tok::color::BORDER_DEFAULT)))
+        .child(heading("分享工作区给…（跨用户 · operator）"))
+        .child(
+            row()
+                .w_full()
+                .gap(tok::space::S4 as f32)
+                .items_center()
+                .child(input("受邀账号/邮箱", grantee, true))
+                .child(input("工作区 UUID", workspace, true))
+                .child(
+                    button()
+                        .h(30.)
+                        .px(tok::space::S5 as f32)
+                        .rounded(tok::radius::MD as f32)
+                        .bg(rgba(tok_rgb_alpha(tok::state::SELECTED)))
+                        .child(text("分享").text_size(tok::font::UI_SIZE_SM as f32))
+                        .on_click(move || {
+                            let grantee = grantee_submit.with_untracked(|g| g.trim().to_string());
+                            let workspace =
+                                workspace_submit.with_untracked(|w| w.trim().to_string());
+                            if !grantee.is_empty() && !workspace.is_empty() {
+                                on_share_create("create".into(), grantee, workspace);
+                            }
+                        }),
+                ),
+        )
+        .child(
+            row()
+                .w_full()
+                .gap(tok::space::S4 as f32)
+                .items_center()
+                .child(input("grant UUID（撤销）", grant_id, true))
+                .child(
+                    button()
+                        .h(30.)
+                        .px(tok::space::S5 as f32)
+                        .rounded(tok::radius::MD as f32)
+                        .bg(rgba(tok_rgb_alpha(tok::state::HOVER)))
+                        .child(text("撤销").text_size(tok::font::UI_SIZE_SM as f32))
+                        .on_click(move || {
+                            let id = grant_submit.with_untracked(|g| g.trim().to_string());
+                            if !id.is_empty() {
+                                on_share_revoke("revoke".into(), id, String::new());
+                            }
+                        }),
+                )
+                .child(
+                    button()
+                        .h(30.)
+                        .px(tok::space::S5 as f32)
+                        .rounded(tok::radius::MD as f32)
+                        .bg(rgba(tok_rgb_alpha(tok::state::HOVER)))
+                        .child(text("刷新").text_size(tok::font::UI_SIZE_SM as f32))
+                        .on_click(move || {
+                            on_share("refresh".into(), String::new(), String::new());
+                        }),
+                ),
+        )
+        .child({
+            text_signal(move || share_status.get())
+                .text_size(tok::font::UI_SIZE_XS as f32)
+                .text_color(rgb(tok_rgb(tok::color::FG_MUTED)))
+        })
+        .child(section("分享给我的", "跨用户", SHARE_GROUP_TINT))
+        .child({
+            text_signal(move || shared_with_me.get())
+                .text_size(tok::font::UI_SIZE_XS as f32)
+                .text_color(rgb(tok_rgb(tok::color::FG_MUTED)))
+        })
+}
+
+/// Remote terminal mount (CHG-070): read-only rendered output from the
+/// kernel adapter (zgx Terminal has no output-injection surface) plus an
+/// input line sent back through the controller channel.
+fn remote_terminal_section(state: &RemoteState) -> View {
+    let output = state.remote_output.clone();
+    let input_signal = state.remote_input.clone();
+    let input_submit = state.remote_input.clone();
+    let on_remote_input = state.on_remote_input.clone();
+    column()
+        .w_full()
+        .gap(tok::space::S4 as f32)
+        .p(tok::space::S5 as f32)
+        .rounded(tok::radius::LG as f32)
+        .bg(rgba(tok_rgb_alpha(tok::state::HOVER)))
+        .border(1.)
+        .border_color(rgb(tok_rgb(tok::color::BORDER_DEFAULT)))
+        .child(heading("远端终端（只读视图）"))
+        .child({
+            text_signal(move || {
+                let text = output.get();
+                if text.is_empty() {
+                    "连接远端设备后，终端输出在此挂载（ANSI 已剥离）".to_string()
+                } else {
+                    text
+                }
+            })
+            .text_size(tok::font::UI_SIZE_XS as f32)
+            .text_color(rgb(tok_rgb(tok::color::FG_DEFAULT)))
+        })
+        .child(
+            row()
+                .w_full()
+                .gap(tok::space::S4 as f32)
+                .items_center()
+                .child(input("输入命令回车发送", input_signal, true))
+                .child(
+                    button()
+                        .h(30.)
+                        .px(tok::space::S5 as f32)
+                        .rounded(tok::radius::MD as f32)
+                        .bg(rgba(tok_rgb_alpha(tok::state::SELECTED)))
+                        .child(text("发送").text_size(tok::font::UI_SIZE_SM as f32))
+                        .on_click(move || {
+                            let line = input_submit.with_untracked(|l| l.clone());
+                            input_submit.set(String::new());
+                            on_remote_input(line);
+                        }),
+                ),
+        )
+}
+
 /// The connect (出站) tab: one-line quick form, the folded four-step
 /// wizard outline, and the two source groups with honest empty states.
 fn connect_tab(state: &RemoteState) -> View {
@@ -126,6 +389,8 @@ fn connect_tab(state: &RemoteState) -> View {
     let address = state.address.clone();
     let totp = state.totp.clone();
     let note_signal = state.connect_note.clone();
+    let on_connect = state.on_connect.clone();
+    let address_for_connect = state.address.clone();
     column()
         .w_full()
         .gap(tok::space::S4 as f32)
@@ -172,11 +437,23 @@ fn connect_tab(state: &RemoteState) -> View {
                                 .child(text("连接").text_size(tok::font::UI_SIZE_SM as f32))
                                 .on_click({
                                     let note = note_signal.clone();
+                                    let on_connect = on_connect.clone();
+                                    let address = address_for_connect.clone();
                                     move || {
-                                        note.set(
-                                            "连接与传输归 kernel/RTP1（§3.8 边界）；网关服务随 remote 增量接入，当前不发起连接"
-                                                .to_string(),
-                                        );
+                                        let device =
+                                            address.with_untracked(|a| a.trim().to_string());
+                                        if device.is_empty() {
+                                            note.set(
+                                                "先填设备名（或从下方账号设备列表选一台填入）再连接"
+                                                    .to_string(),
+                                            );
+                                        } else {
+                                            // Kernel thread owns transport
+                                            // (§3.8); status returns via
+                                            // controller_status projection.
+                                            note.set(format!("已请求连接 {device} · 状态见下方"));
+                                            on_connect(device);
+                                        }
                                     }
                                 }),
                         ),
@@ -201,7 +478,8 @@ fn connect_tab(state: &RemoteState) -> View {
                     text_signal(move || {
                         let text = note_signal.get();
                         if text.is_empty() {
-                            "地址 + 动态码即可连接；传输、凭据与拓扑由 kernel/RTP1 管理（§3.8）".to_string()
+                            "地址 + 动态码即可连接；传输、凭据与拓扑由 kernel/RTP1 管理（§3.8）"
+                                .to_string()
                         } else {
                             text
                         }
@@ -210,22 +488,20 @@ fn connect_tab(state: &RemoteState) -> View {
                     .text_color(rgb(tok_rgb(tok::color::FG_MUTED)))
                 }),
         )
-        .child(section("我的设备", "0", tok_rgb(tok::color::FG_FAINT)))
-        .child(empty_row("暂无已接入设备 · 随 remote 增量显示（账号设备列表 / LAN 发现）"))
-        .child(section("分享给我的", "0", SHARE_GROUP_TINT))
-        .child(
-            row()
-                .w_full()
-                .px(tok::space::S5 as f32)
-                .py(tok::space::S4 as f32)
-                .rounded(tok::radius::MD as f32)
-                .bg(rgba(SHARE_GROUP_BG))
-                .child(
-                    text("暂无分享给我的 pane / 工作区（跨用户 share）")
-                        .text_size(tok::font::UI_SIZE_XS as f32)
-                        .text_color(rgb(tok_rgb(tok::color::FG_FAINT))),
-                ),
-        )
+        .child(login_section(state))
+        .child(section("我的设备", "账号", tok_rgb(tok::color::FG_FAINT)))
+        .child({
+            let devices_status = state.devices_status.clone();
+            empty_row_signal(devices_status)
+        })
+        .child({
+            let controller_status = state.controller_status.clone();
+            text_signal(move || controller_status.get())
+                .text_size(tok::font::UI_SIZE_XS as f32)
+                .text_color(rgb(tok_rgb(tok::color::FG_MUTED)))
+        })
+        .child(remote_terminal_section(state))
+        .child(share_section(state))
         .child(note("host ≠ SSH · 断开 ≠ 杀（远端 PTY 存活）"))
 }
 
@@ -292,11 +568,36 @@ fn accept_tab(state: &RemoteState) -> View {
                                 .child(checkbox("允许", gate_public)),
                         ),
                 )
-                .child(
-                    text("服务未运行（remote 增量前）· 开关为接入偏好，不伪造在线（不变量 7）")
+                .child({
+                    let cloud_status = state.cloud_status.clone();
+                    text_signal(move || cloud_status.get())
                         .text_size(tok::font::UI_SIZE_XS as f32)
-                        .text_color(rgb(tok_rgb(tok::color::STATUS_WARNING_FG))),
-                )
+                        .text_color(rgb(tok_rgb(tok::color::STATUS_WARNING_FG)))
+                })
+                .child({
+                    let account_status = state.account_status.clone();
+                    text_signal(move || account_status.get())
+                        .text_size(tok::font::UI_SIZE_XS as f32)
+                        .text_color(rgb(tok_rgb(tok::color::FG_MUTED)))
+                })
+                .child({
+                    let signal_status = state.signal_status.clone();
+                    text_signal(move || signal_status.get())
+                        .text_size(tok::font::UI_SIZE_XS as f32)
+                        .text_color(rgb(tok_rgb(tok::color::FG_MUTED)))
+                })
+                .child({
+                    let discovery_status = state.discovery_status.clone();
+                    text_signal(move || discovery_status.get())
+                        .text_size(tok::font::UI_SIZE_XS as f32)
+                        .text_color(rgb(tok_rgb(tok::color::FG_MUTED)))
+                })
+                .child({
+                    let lan_status = state.lan_status.clone();
+                    text_signal(move || lan_status.get())
+                        .text_size(tok::font::UI_SIZE_XS as f32)
+                        .text_color(rgb(tok_rgb(tok::color::FG_MUTED)))
+                })
                 .child(note("关一不影响另一；关闭 = 拒新连接 + 断开该路现有连接")),
         )
         .child(

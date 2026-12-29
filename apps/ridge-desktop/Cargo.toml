@@ -10,6 +10,7 @@ rust-version.workspace = true
 zgx = { path = "../../../zgx/crates/zgx" }
 zgx-desktop = { path = "../../../zgx/crates/zgx-desktop", features = ["terminal"] }
 ridge-core.workspace = true
+ridge-kernel.workspace = true
 ridge-ui.workspace = true
 serde.workspace = true
 serde_json.workspace = true

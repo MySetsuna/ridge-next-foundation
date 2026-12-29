@@ -30,6 +30,10 @@ use panes::{
     pane_split_limits, pane_title_row, singleton_pane, tab_strip,
 };
 use remote::{RemoteState, remote_panel};
+
+/// Shared controller auth (CHG-069): (user token, username) refreshed
+/// after a panel login so the controller thread picks it up live.
+type SharedAuth = std::sync::Arc<std::sync::Mutex<Option<(String, Option<String>)>>>;
 use ridge_core::{
     layout::{self, AgentPanelState, LayoutState, PanelPlacement, TabKind, TabRef},
     settings::{Settings, ThemeDocument, ThemeEntry, ThemeKind as RidgeThemeKind},
@@ -321,6 +325,74 @@ fn build(cx: &mut zgx_desktop::WindowContext) {
 
     // §3.8 remote slide-over state (session-scoped; persistence lands with
     // the gateway service).
+    // Controller connect intents (CHG-068): panel asks, kernel thread owns
+    // the connection (§3.8). The receiver is drained by the controller
+    // thread spawned below.
+    let (connect_tx, connect_rx) = std::sync::mpsc::channel::<String>();
+    // Login intents (CHG-069): panel form -> kernel thread login+persist.
+    let (login_tx, login_rx) = std::sync::mpsc::channel::<(String, String)>();
+    // Share intents (CHG-070): panel form -> kernel share thread.
+    let (share_tx, share_rx) = std::sync::mpsc::channel::<(String, String, String)>();
+    // Remote terminal input (CHG-070): panel line -> live controller
+    // session input channel (set by the controller thread per session).
+    let remote_input_slot: std::sync::Arc<
+        std::sync::Mutex<Option<std::sync::mpsc::Sender<Vec<u8>>>>,
+    > = std::sync::Arc::new(std::sync::Mutex::new(None));
+    // Dual-gate linkage (CHG-070): the public gate flag the kernel host
+    // loop polls; the panel checkbox drives it via a sync task below.
+    // Starts closed (§3.8): a paired host stays offline until opened.
+    let gate_public_flag = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    // Shared controller auth (CHG-069): persisted session resolved at
+    // startup (env override wins), refreshed in place after a panel login
+    // so the controller thread never needs a restart to pick it up.
+    let desktop_kernel_dir =
+        ridge_kernel::cloud::kernel_data_dir(ridge_kernel::cloud::KernelEntry::Desktop);
+    let (initial_session, initial_env_token) =
+        ridge_kernel::session::resolve_session_from_env(&desktop_kernel_dir);
+    let initial_login_line = initial_session.status_line();
+    let shared_auth: SharedAuth = std::sync::Arc::new(std::sync::Mutex::new(
+        initial_session
+            .token(initial_env_token.as_deref())
+            .map(|token| (token.to_string(), initial_session.username().map(str::to_string))),
+    ));
+    // Runtime discovery (CHG-069, pattern A): claim the desktop kernel
+    // status service, or reuse the live host another instance started.
+    // The host handle lives in a static for the process lifetime; its
+    // Drop (discovery-file removal) runs at process exit paths that
+    // unwind, and a stale file is honestly probed as such otherwise.
+    static DISCOVERY_HOST: std::sync::OnceLock<ridge_kernel::discovery::DiscoveryHost> =
+        std::sync::OnceLock::new();
+    let discovery_line = {
+        let provider_dir = desktop_kernel_dir.clone();
+        match ridge_kernel::discovery::claim_or_probe(
+            &desktop_kernel_dir,
+            ridge_kernel::cloud::KernelEntry::Desktop,
+            move || {
+                let paired = ridge_kernel::cloud::load_credentials(&provider_dir)
+                    .map(|creds| creds.is_some())
+                    .unwrap_or(false);
+                let (session, env_token) =
+                    ridge_kernel::session::resolve_session_from_env(&provider_dir);
+                (paired, session.token(env_token.as_deref()).is_some())
+            },
+        ) {
+            Ok((host, probe)) => {
+                if let Some(host) = host {
+                    let _ = DISCOVERY_HOST.set(host);
+                    format!(
+                        "运行时发现：本桌面托管内核状态服务（v{}）· CLI 可探测复用",
+                        ridge_kernel::discovery::KERNEL_VERSION
+                    )
+                } else {
+                    format!(
+                        "运行时发现：复用已运行的内核 · {}",
+                        probe.status_line(ridge_kernel::cloud::KernelEntry::Desktop)
+                    )
+                }
+            }
+            Err(err) => format!("运行时发现异常（{err}）· 不复用、不伪造"),
+        }
+    };
     let remote_state = RemoteState {
         // §3.8 slide-over, §5 (CHG-040): mounts at once, fades and slides in
         // from the right, fades out before unmounting (instant reduced-motion).
@@ -338,7 +410,525 @@ fn build(cx: &mut zgx_desktop::WindowContext) {
         connect_note: ui.signal(String::new()),
         gate_lan: ui.signal(false),
         gate_public: ui.signal(false),
+        cloud_status: ui.signal("ridge-cloud 探测中…".to_string()),
+        account_status: ui.signal(
+            match ridge_kernel::cloud::load_credentials(&ridge_kernel::cloud::kernel_data_dir(
+                ridge_kernel::cloud::KernelEntry::Desktop,
+            )) {
+                Ok(creds) => ridge_kernel::cloud::account_status_line(creds.as_ref()),
+                Err(err) => format!("凭据文件异常（{err}）· 未配对"),
+            },
+        ),
+        signal_status: ui.signal(ridge_kernel::signaling::signal_status_line(
+            &ridge_kernel::signaling::HostState::NotEnrolled,
+        )),
+        devices_status: ui
+            .signal("未登录（无 user JWT）· 登录后显示账号设备，不伪造在线".to_string()),
+        controller_status: ui.signal(ridge_kernel::controller::controller_status_line(
+            &ridge_kernel::controller::ControllerState::NotLoggedIn,
+        )),
+        on_connect: Rc::new(move |device: String| {
+            let _ = connect_tx.send(device);
+        }),
+        login_email: ui.signal(String::new()),
+        login_password: ui.signal(String::new()),
+        login_status: ui.signal(initial_login_line),
+        discovery_status: ui.signal(discovery_line),
+        on_login: Rc::new(move |email: String, password: String| {
+            let _ = login_tx.send((email, password));
+        }),
+        share_grantee: ui.signal(String::new()),
+        share_workspace: ui.signal(String::new()),
+        share_grant_id: ui.signal(String::new()),
+        share_status: ui.signal(ridge_kernel::share::share_lines(None, true)),
+        shared_with_me: ui.signal(ridge_kernel::share::share_lines(None, false)),
+        on_share: Rc::new(move |kind: String, a: String, b: String| {
+            let _ = share_tx.send((kind, a, b));
+        }),
+        remote_output: ui.signal(String::new()),
+        remote_input: ui.signal(String::new()),
+        on_remote_input: {
+            let slot = remote_input_slot.clone();
+            Rc::new(move |line: String| {
+                if let Ok(guard) = slot.lock()
+                    && let Some(tx) = guard.as_ref()
+                {
+                    let _ = tx.send(ridge_kernel::remote_view::encode_input_line(&line));
+                }
+            })
+        },
+        lan_status: ui.signal(ridge_kernel::lan::lan_status_line(false)),
     };
+
+    // Gate sync (CHG-070/071): panel checkboxes -> kernel gate flag and
+    // the LAN service lifecycle. The LAN gate is independent (§3.8):
+    // opening it starts mDNS advertise/browse + the :5001 TLS listener in
+    // the kernel, closing it unregisters and stops accepting. The panel
+    // only projects the kernel snapshot; it never owns the sockets.
+    {
+        let gate_public = remote_state.gate_public.clone();
+        let gate_lan = remote_state.gate_lan.clone();
+        let lan_status = remote_state.lan_status.clone();
+        let flag = gate_public_flag.clone();
+        cx.tasks.spawn(async move {
+            let mut lan_service: Option<ridge_kernel::lan::LanService> = None;
+            loop {
+                flag.store(
+                    gate_public.with_untracked(|open| *open),
+                    std::sync::atomic::Ordering::Relaxed,
+                );
+                let lan_open = gate_lan.with_untracked(|open| *open);
+                if lan_open && lan_service.is_none() {
+                    let data_dir = ridge_kernel::cloud::kernel_data_dir(
+                        ridge_kernel::cloud::KernelEntry::Desktop,
+                    );
+                    let device_name = ridge_kernel::cloud::load_credentials(&data_dir)
+                        .ok()
+                        .flatten()
+                        .map(|creds| creds.device_name)
+                        .unwrap_or_else(|| {
+                            std::env::var("COMPUTERNAME")
+                                .unwrap_or_else(|_| "ridge-desktop".to_string())
+                        });
+                    match ridge_kernel::lan::LanService::start(
+                        ridge_kernel::lan::LanServiceConfig {
+                            device_name,
+                            data_dir,
+                            port: ridge_kernel::lan::LAN_PORT,
+                            mdns: true,
+                        },
+                    ) {
+                        Ok(service) => lan_service = Some(service),
+                        Err(err) => {
+                            lan_status.set(format!("局域网闸已开 · LAN 服务失败（{err}）"));
+                        }
+                    }
+                }
+                if !lan_open && let Some(service) = lan_service.take() {
+                    service.stop();
+                }
+                let snapshot = lan_service.as_ref().map(|service| service.snapshot());
+                let line = ridge_kernel::lan::lan_snapshot_line(lan_open, snapshot.as_ref());
+                if lan_status.with_untracked(|current| current != &line) {
+                    lan_status.set(line);
+                }
+                zgx::timer::sleep(std::time::Duration::from_millis(500)).await;
+            }
+        });
+    }
+
+    // Kernel cloud probe (CHG-064): blocking HTTPS health check runs on a
+    // background thread; the panel only projects the result (§3.8 boundary —
+    // UI never owns the connection). No login/device token yet, so a
+    // reachable cloud still reads as not-enrolled, never as online.
+    {
+        let cloud_status = remote_state.cloud_status.clone();
+        let (tx, rx) = std::sync::mpsc::channel::<String>();
+        std::thread::spawn(move || {
+            let config = ridge_kernel::cloud::CloudConfig::from_env();
+            let line =
+                match ridge_kernel::cloud::probe_health(&config, std::time::Duration::from_secs(8))
+                {
+                    Ok(health) => format!(
+                        "ridge-cloud 可达（v{}）· 未登录/未配对，开关为接入偏好，不伪造在线",
+                        health.version
+                    ),
+                    Err(err) => format!("ridge-cloud 不可达（{err}）· 开关为接入偏好"),
+                };
+            let _ = tx.send(line);
+        });
+        cx.tasks.spawn(async move {
+            loop {
+                match rx.try_recv() {
+                    Ok(line) => {
+                        cloud_status.set(line);
+                        break;
+                    }
+                    Err(std::sync::mpsc::TryRecvError::Empty) => {
+                        zgx::timer::sleep(std::time::Duration::from_millis(100)).await;
+                    }
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => break,
+                }
+            }
+        });
+    }
+
+    // Kernel signaling host (CHG-066): paired credentials bring this
+    // machine online as host on the tenant signaling WS; without pairing
+    // it honestly does not connect. The kernel thread owns the socket,
+    // heartbeat and reconnect; the panel only projects state lines.
+    {
+        let signal_status = remote_state.signal_status.clone();
+        let (tx, rx) = std::sync::mpsc::channel::<String>();
+        std::thread::spawn(move || {
+            let dir =
+                ridge_kernel::cloud::kernel_data_dir(ridge_kernel::cloud::KernelEntry::Desktop);
+            match ridge_kernel::cloud::load_credentials(&dir) {
+                Ok(Some(creds)) => {
+                    let tx_state = tx.clone();
+                    let tx_note = tx.clone();
+                    // CHG-068 linkage: signaling loop drives RtcHost; each
+                    // controller mounts a kernel PTY session (disconnect
+                    // retains it in the registry, never kills the shell).
+                    let registry = std::sync::Arc::new(ridge_kernel::pty::PtyRegistry::new());
+                    let factory_registry = registry.clone();
+                    let config = ridge_kernel::cloud::CloudConfig::from_env();
+                    // CHG-070 reattach: controllers of this account share
+                    // one retained identity session; reconnect replays
+                    // buffered output instead of spawning a fresh shell.
+                    let identity = format!("{}-controller", creds.username);
+                    ridge_kernel::signaling::run_host_rtc_gated(
+                        &creds,
+                        &config,
+                        Box::new(move |cid: &str| {
+                            factory_registry
+                                .spawn_or_reattach(
+                                    &identity,
+                                    cid,
+                                    &ridge_kernel::pty::default_shell_command(),
+                                )
+                                .map(|(bridge, _reattached)| bridge)
+                        }),
+                        gate_public_flag.clone(),
+                        move |state| {
+                            let _ =
+                                tx_state.send(ridge_kernel::signaling::signal_status_line(state));
+                        },
+                        move |note| {
+                            let _ = tx_note.send(note);
+                        },
+                    );
+                }
+                Ok(None) => {
+                    let _ = tx.send(ridge_kernel::signaling::signal_status_line(
+                        &ridge_kernel::signaling::HostState::NotEnrolled,
+                    ));
+                }
+                Err(err) => {
+                    let _ = tx.send(format!("信令未连接 · 凭据文件异常（{err}）"));
+                }
+            }
+        });
+        cx.tasks.spawn(async move {
+            loop {
+                match rx.try_recv() {
+                    Ok(line) => {
+                        signal_status.set(line);
+                    }
+                    Err(std::sync::mpsc::TryRecvError::Empty) => {
+                        zgx::timer::sleep(std::time::Duration::from_millis(200)).await;
+                    }
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => break,
+                }
+            }
+        });
+    }
+
+    // Kernel controller (CHG-068/069): device list + outbound connection.
+    // A user JWT (scope=user) is required for both (§4.4/§5.3); it comes
+    // from the persisted login session (env override wins) via shared
+    // auth, refreshed after a panel login. Absence/expiry is the honest
+    // not-logged-in state — never a fabricated device list or connection.
+    {
+        let devices_status = remote_state.devices_status.clone();
+        let controller_status = remote_state.controller_status.clone();
+        let login_status = remote_state.login_status.clone();
+        let remote_output = remote_state.remote_output.clone();
+        let (remote_bytes_tx, remote_bytes_rx) = std::sync::mpsc::channel::<Vec<u8>>();
+        cx.tasks.spawn(async move {
+            let mut view = ridge_kernel::remote_view::RemoteTerminalView::default();
+            loop {
+                match remote_bytes_rx.try_recv() {
+                    Ok(bytes) => {
+                        view.push(&bytes);
+                        remote_output.set(view.render());
+                    }
+                    Err(std::sync::mpsc::TryRecvError::Empty) => {
+                        zgx::timer::sleep(std::time::Duration::from_millis(100)).await;
+                    }
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => break,
+                }
+            }
+        });
+        let (tx, rx) = std::sync::mpsc::channel::<(bool, String)>();
+        let (login_result_tx, login_result_rx) =
+            std::sync::mpsc::channel::<(String, Option<String>)>();
+        // Login thread (CHG-069): kernel login + persist, then refresh
+        // shared auth and the device list projection. The password only
+        // ever travels in the login request body.
+        {
+            let shared_auth = shared_auth.clone();
+            let tx = tx.clone();
+            std::thread::spawn(move || {
+                let config = ridge_kernel::cloud::CloudConfig::from_env();
+                let dir =
+                    ridge_kernel::cloud::kernel_data_dir(ridge_kernel::cloud::KernelEntry::Desktop);
+                while let Ok((email, password)) = login_rx.recv() {
+                    match ridge_kernel::session::login_and_persist(
+                        &config,
+                        &email,
+                        &password,
+                        &dir,
+                        std::time::Duration::from_secs(10),
+                    ) {
+                        Ok(session) => {
+                            let line =
+                                ridge_kernel::session::SessionStatus::Persisted(session.clone())
+                                    .status_line();
+                            if let Ok(mut auth) = shared_auth.lock() {
+                                *auth =
+                                    Some((session.user_token.clone(), session.username.clone()));
+                            }
+                            let devices = match ridge_kernel::controller::fetch_devices(
+                                &config,
+                                &session.user_token,
+                                std::time::Duration::from_secs(8),
+                            ) {
+                                Ok(list) => {
+                                    let lines = ridge_kernel::controller::device_lines(&list);
+                                    if lines.is_empty() {
+                                        format!(
+                                            "账号下暂无设备（配额 {} · 已启用 {}）",
+                                            list.quota, list.enabled_count
+                                        )
+                                    } else {
+                                        lines.join("\n")
+                                    }
+                                }
+                                Err(err) => format!("设备列表获取失败（{err}）"),
+                            };
+                            let _ = tx.send((true, devices));
+                            let _ = login_result_tx.send((line, None));
+                        }
+                        Err(err) => {
+                            let _ = login_result_tx.send((format!("登录失败（{err}）"), None));
+                        }
+                    }
+                }
+            });
+            cx.tasks.spawn(async move {
+                loop {
+                    match login_result_rx.try_recv() {
+                        Ok((line, _)) => {
+                            login_status.set(line);
+                        }
+                        Err(std::sync::mpsc::TryRecvError::Empty) => {
+                            zgx::timer::sleep(std::time::Duration::from_millis(200)).await;
+                        }
+                        Err(std::sync::mpsc::TryRecvError::Disconnected) => break,
+                    }
+                }
+            });
+        }
+        // Share thread (CHG-070): workspace-share create/revoke/refresh
+        // against §4.5 with the persisted user JWT; projections only.
+        {
+            let share_status = remote_state.share_status.clone();
+            let shared_with_me = remote_state.shared_with_me.clone();
+            let (share_result_tx, share_result_rx) = std::sync::mpsc::channel::<(String, String)>();
+            let shared_auth_share = shared_auth.clone();
+            std::thread::spawn(move || {
+                let config = ridge_kernel::cloud::CloudConfig::from_env();
+                let dir =
+                    ridge_kernel::cloud::kernel_data_dir(ridge_kernel::cloud::KernelEntry::Desktop);
+                let refresh =
+                    |config: &ridge_kernel::cloud::CloudConfig, token: &str| -> (String, String) {
+                        let sent = ridge_kernel::share::list_owner_shares(
+                            config,
+                            token,
+                            std::time::Duration::from_secs(8),
+                        )
+                        .map(|list| ridge_kernel::share::share_lines(Some(&list), true))
+                        .unwrap_or_else(|err| format!("已发出分享获取失败（{err}）"));
+                        let received = ridge_kernel::share::list_grantee_shares(
+                            config,
+                            token,
+                            std::time::Duration::from_secs(8),
+                        )
+                        .map(|list| ridge_kernel::share::share_lines(Some(&list), false))
+                        .unwrap_or_else(|err| format!("分享给我的获取失败（{err}）"));
+                        (sent, received)
+                    };
+                // Initial projection if already logged in.
+                if let Some((token, _)) =
+                    shared_auth_share.lock().ok().and_then(|auth| auth.clone())
+                {
+                    let _ = share_result_tx.send(refresh(&config, &token));
+                }
+                while let Ok((kind, a, b)) = share_rx.recv() {
+                    let auth = shared_auth_share.lock().ok().and_then(|auth| auth.clone());
+                    let Some((token, _)) = auth else {
+                        let _ = share_result_tx.send((
+                            ridge_kernel::share::share_lines(None, true),
+                            ridge_kernel::share::share_lines(None, false),
+                        ));
+                        continue;
+                    };
+                    let note = match kind.as_str() {
+                        "create" => {
+                            let device = ridge_kernel::cloud::load_credentials(&dir)
+                                .ok()
+                                .flatten()
+                                .map(|creds| creds.device_name);
+                            match device {
+                                Some(device) => ridge_kernel::share::create_share(
+                                    &config,
+                                    &token,
+                                    &device,
+                                    &b,
+                                    &a,
+                                    std::time::Duration::from_secs(8),
+                                )
+                                .map(|share| format!("已发出分享邀请 · {}", share.line()))
+                                .unwrap_or_else(|err| format!("分享创建失败（{err}）")),
+                                None => "未配对本机设备 · 配对后才能分享工作区".to_string(),
+                            }
+                        }
+                        "revoke" => ridge_kernel::share::revoke_share(
+                            &config,
+                            &token,
+                            &a,
+                            std::time::Duration::from_secs(8),
+                        )
+                        .map(|share| format!("已撤销分享 · {}", share.line()))
+                        .unwrap_or_else(|err| format!("分享撤销失败（{err}）")),
+                        _ => String::new(),
+                    };
+                    let (sent, received) = refresh(&config, &token);
+                    let sent = if note.is_empty() { sent } else { format!("{note}\n{sent}") };
+                    let _ = share_result_tx.send((sent, received));
+                }
+            });
+            cx.tasks.spawn(async move {
+                loop {
+                    match share_result_rx.try_recv() {
+                        Ok((sent, received)) => {
+                            share_status.set(sent);
+                            shared_with_me.set(received);
+                        }
+                        Err(std::sync::mpsc::TryRecvError::Empty) => {
+                            zgx::timer::sleep(std::time::Duration::from_millis(200)).await;
+                        }
+                        Err(std::sync::mpsc::TryRecvError::Disconnected) => break,
+                    }
+                }
+            });
+        }
+        let shared_auth = shared_auth.clone();
+        let remote_input_slot = remote_input_slot.clone();
+        let remote_bytes_tx = remote_bytes_tx.clone();
+        std::thread::spawn(move || {
+            let config = ridge_kernel::cloud::CloudConfig::from_env();
+            let initial_auth = shared_auth.lock().ok().and_then(|auth| auth.clone());
+            let user_token = initial_auth.as_ref().map(|(token, _)| token.clone());
+            let username = initial_auth
+                .as_ref()
+                .and_then(|(_, name)| name.clone())
+                .or_else(|| {
+                    ridge_kernel::cloud::load_credentials(&ridge_kernel::cloud::kernel_data_dir(
+                        ridge_kernel::cloud::KernelEntry::Desktop,
+                    ))
+                    .ok()
+                    .flatten()
+                    .map(|creds| creds.username)
+                })
+                .or_else(|| std::env::var("RIDGE_USERNAME").ok().filter(|u| !u.trim().is_empty()));
+            match &user_token {
+                Some(token) => {
+                    match ridge_kernel::controller::fetch_devices(
+                        &config,
+                        token,
+                        std::time::Duration::from_secs(8),
+                    ) {
+                        Ok(list) => {
+                            let lines = ridge_kernel::controller::device_lines(&list);
+                            let text = if lines.is_empty() {
+                                format!(
+                                    "账号下暂无设备（配额 {} · 已启用 {}）",
+                                    list.quota, list.enabled_count
+                                )
+                            } else {
+                                lines.join("\n")
+                            };
+                            let _ = tx.send((true, text));
+                        }
+                        Err(err) => {
+                            let _ = tx.send((true, format!("设备列表获取失败（{err}）")));
+                        }
+                    }
+                }
+                None => {
+                    let _ = tx.send((
+                        true,
+                        "未登录（无 user JWT）· 登录后显示账号设备，不伪造在线".to_string(),
+                    ));
+                }
+            }
+            // Connect intents, one session at a time. Remote terminal
+            // input lines arrive via the shared slot (CHG-070); output
+            // bytes mount into the panel's read-only view adapter.
+            while let Ok(device) = connect_rx.recv() {
+                // Re-read shared auth: a panel login after startup must
+                // take effect without restarting the app (CHG-069).
+                let current_auth = shared_auth.lock().ok().and_then(|auth| auth.clone());
+                let current_token = current_auth.as_ref().map(|(token, _)| token.clone());
+                let current_username = current_auth
+                    .as_ref()
+                    .and_then(|(_, name)| name.clone())
+                    .or_else(|| username.clone());
+                let (Some(token), Some(username)) = (&current_token, &current_username) else {
+                    let _ = tx.send((
+                        false,
+                        ridge_kernel::controller::controller_status_line(
+                            &ridge_kernel::controller::ControllerState::NotLoggedIn,
+                        ),
+                    ));
+                    continue;
+                };
+                let (input_tx, input_rx) = std::sync::mpsc::channel::<Vec<u8>>();
+                if let Ok(mut slot) = remote_input_slot.lock() {
+                    *slot = Some(input_tx);
+                }
+                let tx_event = tx.clone();
+                let tx_bytes = remote_bytes_tx.clone();
+                ridge_kernel::controller::run_controller(
+                    &config,
+                    username,
+                    &device,
+                    token,
+                    input_rx,
+                    move |event| match event {
+                        ridge_kernel::controller::ControllerEvent::State(state) => {
+                            let _ = tx_event.send((
+                                false,
+                                ridge_kernel::controller::controller_status_line(&state),
+                            ));
+                        }
+                        ridge_kernel::controller::ControllerEvent::Received(bytes) => {
+                            let _ = tx_bytes.send(bytes);
+                        }
+                    },
+                );
+            }
+        });
+        cx.tasks.spawn(async move {
+            loop {
+                match rx.try_recv() {
+                    Ok((is_devices, line)) => {
+                        if is_devices {
+                            devices_status.set(line);
+                        } else {
+                            controller_status.set(line);
+                        }
+                    }
+                    Err(std::sync::mpsc::TryRecvError::Empty) => {
+                        zgx::timer::sleep(std::time::Duration::from_millis(200)).await;
+                    }
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => break,
+                }
+            }
+        });
+    }
 
     // §5.1 startup splash: elapsed-ms signal ticked by a task below; the
     // done flag starts true when reduced motion skips the sequence.
