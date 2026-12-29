@@ -8,7 +8,40 @@ parent: L1-PROJECT-001
 code_targets:
   - apps/ridge-desktop/src/main.rs
   - apps/ridge-desktop/src/remote.rs
+  - apps/ridge-desktop/src/panes.rs
   - docs/roadmap/01-product-shell.md
+  - apps/ridge-desktop/Cargo.toml
+  - crates/ridge-kernel/Cargo.toml
+  - crates/ridge-kernel/src/lib.rs
+  - crates/ridge-kernel/src/cloud.rs
+  - crates/ridge-kernel/src/signaling.rs
+  - crates/ridge-kernel/src/e2ee.rs
+  - crates/ridge-kernel/src/rtc.rs
+  - crates/ridge-kernel/src/bridge.rs
+  - crates/ridge-kernel/src/controller.rs
+  - crates/ridge-kernel/src/pty.rs
+  - crates/ridge-kernel/src/session.rs
+  - crates/ridge-kernel/src/discovery.rs
+  - apps/ridge-cli/Cargo.toml
+  - apps/ridge-cli/src/main.rs
+  - Cargo.lock
+  - crates/ridge-kernel/src/share.rs
+  - crates/ridge-kernel/src/lan.rs
+  - crates/ridge-kernel/src/remote_view.rs
+test_targets:
+  - crates/ridge-kernel/src/cloud.rs
+  - crates/ridge-kernel/src/signaling.rs
+  - crates/ridge-kernel/src/e2ee.rs
+  - crates/ridge-kernel/src/rtc.rs
+  - crates/ridge-kernel/src/bridge.rs
+  - crates/ridge-kernel/src/controller.rs
+  - crates/ridge-kernel/src/pty.rs
+  - crates/ridge-kernel/src/session.rs
+  - crates/ridge-kernel/src/discovery.rs
+  - apps/ridge-cli/src/main.rs
+  - crates/ridge-kernel/src/share.rs
+  - crates/ridge-kernel/src/lan.rs
+  - crates/ridge-kernel/src/remote_view.rs
 ---
 
 # M01 remote slide-over
