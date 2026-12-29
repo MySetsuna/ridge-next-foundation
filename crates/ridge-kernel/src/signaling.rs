@@ -55,6 +55,33 @@ pub enum SignalMsg {
         pubkey: String,
         cid: Option<String>,
     },
+    /// WSS relay fallback open (CHG-077). `cid` is injected by the relay;
+    /// a frame without it did not come through the relay. `v`/`caps` stay
+    /// optional here so the wss layer can reject malformed opens explicitly
+    /// instead of the parser silently defaulting them.
+    RelayOpen {
+        v: Option<u64>,
+        caps: Vec<String>,
+        cid: Option<String>,
+    },
+    RelayOpenAck {
+        v: Option<u64>,
+        caps: Vec<String>,
+        cid: Option<String>,
+    },
+    RelayData {
+        cid: Option<String>,
+        seq: Option<u64>,
+        data: Option<String>,
+    },
+    RelayAck {
+        cid: Option<String>,
+        ack: Option<u64>,
+    },
+    RelayClose {
+        cid: Option<String>,
+        reason: Option<String>,
+    },
     Unknown {
         tag: String,
     },
@@ -81,6 +108,38 @@ struct RawMsg {
     pubkey: Option<String>,
     #[serde(default)]
     candidate: Option<serde_json::Value>,
+    #[serde(default)]
+    v: Option<u64>,
+    #[serde(default)]
+    caps: Option<serde_json::Value>,
+    #[serde(default)]
+    seq: Option<u64>,
+    #[serde(default)]
+    data: Option<String>,
+    #[serde(default)]
+    ack: Option<u64>,
+    #[serde(default)]
+    reason: Option<String>,
+}
+
+/// Relay caps arrive as a JSON object (`{"e2ee-v1":true,...}` — the cloud
+/// relay drops the array form); collect the keys set to `true`. The legacy
+/// array form is still parsed so a direct peer cannot wedge the host.
+fn parse_caps(raw: Option<serde_json::Value>) -> Vec<String> {
+    let mut caps = match raw {
+        Some(serde_json::Value::Object(map)) => map
+            .into_iter()
+            .filter(|(_, value)| value.as_bool() == Some(true))
+            .map(|(key, _)| key)
+            .collect(),
+        Some(serde_json::Value::Array(items)) => {
+            items.into_iter().filter_map(|item| item.as_str().map(|s| s.to_string())).collect()
+        }
+        _ => Vec::new(),
+    };
+    caps.sort();
+    caps.dedup();
+    caps
 }
 
 /// Parse one signaling text frame. Malformed JSON is an error; a well-formed
@@ -121,6 +180,13 @@ pub fn parse_signal_msg(text: &str) -> Result<SignalMsg, String> {
         "e2ee-pubkey" => {
             SignalMsg::E2eePubkey { pubkey: raw.pubkey.unwrap_or_default(), cid: raw.cid }
         }
+        "relay-open" => SignalMsg::RelayOpen { v: raw.v, caps: parse_caps(raw.caps), cid: raw.cid },
+        "relay-open-ack" => {
+            SignalMsg::RelayOpenAck { v: raw.v, caps: parse_caps(raw.caps), cid: raw.cid }
+        }
+        "relay-data" => SignalMsg::RelayData { cid: raw.cid, seq: raw.seq, data: raw.data },
+        "relay-ack" => SignalMsg::RelayAck { cid: raw.cid, ack: raw.ack },
+        "relay-close" => SignalMsg::RelayClose { cid: raw.cid, reason: raw.reason },
         other => SignalMsg::Unknown { tag: other.to_string() },
     })
 }
@@ -382,6 +448,34 @@ where
     }
 }
 
+/// Set the WS read timeout on either transport. Plain `ws://` (loopback
+/// tests / self-hosted relay) must tick exactly like TLS `wss://`; before
+/// CHG-077 only the Rustls branch got a timeout, so a plain socket would
+/// block the host loop forever on an idle room.
+pub(crate) fn set_ws_read_timeout(
+    socket: &mut tungstenite::WebSocket<tungstenite::stream::MaybeTlsStream<std::net::TcpStream>>,
+    timeout: Duration,
+) {
+    match socket.get_mut() {
+        tungstenite::stream::MaybeTlsStream::Rustls(stream) => {
+            let _ = stream.get_mut().set_read_timeout(Some(timeout));
+        }
+        tungstenite::stream::MaybeTlsStream::Plain(stream) => {
+            let _ = stream.set_read_timeout(Some(timeout));
+        }
+        _ => {}
+    }
+}
+
+pub(crate) fn is_read_timeout(err: &tungstenite::Error) -> bool {
+    matches!(
+        err,
+        tungstenite::Error::Io(e)
+            if e.kind() == std::io::ErrorKind::WouldBlock
+                || e.kind() == std::io::ErrorKind::TimedOut
+    )
+}
+
 fn connect_once<F, G>(
     creds: &Credentials,
     state: &mut HostState,
@@ -398,9 +492,7 @@ where
     let (mut socket, _response) =
         tungstenite::connect(&url).map_err(|e| format!("信令连接失败：{e}"))?;
     // Read timeout so the heartbeat tick runs even when the room is idle.
-    if let tungstenite::stream::MaybeTlsStream::Rustls(stream) = socket.get_mut() {
-        let _ = stream.get_mut().set_read_timeout(Some(Duration::from_secs(5)));
-    }
+    set_ws_read_timeout(&mut socket, Duration::from_secs(5));
     let mut last_ping = std::time::Instant::now();
     loop {
         match socket.read() {
@@ -483,6 +575,35 @@ pub fn run_host_rtc_gated<F, G>(
     config: &crate::cloud::CloudConfig,
     bridge_factory: crate::rtc::BridgeFactory,
     gate_public: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    on_state: F,
+    on_note: G,
+) where
+    F: FnMut(&HostState),
+    G: FnMut(String),
+{
+    run_host_rtc_gated_with_ws_url(
+        creds,
+        config,
+        bridge_factory,
+        gate_public,
+        None,
+        on_state,
+        on_note,
+    )
+}
+
+/// Same gated host loop with an explicit signaling WS URL override
+/// (CHG-077 injection point): `None` keeps the production tenant URL from
+/// [`host_ws_url`]; `Some(url)` points the host at a loopback fake relay or
+/// a self-hosted relay in tests. The override is never logged (it may carry
+/// a token, same rule as the production URL).
+#[allow(clippy::too_many_arguments)]
+pub fn run_host_rtc_gated_with_ws_url<F, G>(
+    creds: &Credentials,
+    config: &crate::cloud::CloudConfig,
+    bridge_factory: crate::rtc::BridgeFactory,
+    gate_public: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    ws_url: Option<String>,
     mut on_state: F,
     mut on_note: G,
 ) where
@@ -518,6 +639,7 @@ pub fn run_host_rtc_gated<F, G>(
             config,
             &factory,
             &gate_public,
+            ws_url.as_deref(),
             &mut state,
             &mut on_state,
             &mut on_note,
@@ -546,11 +668,13 @@ pub fn run_host_rtc_gated<F, G>(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn connect_once_rtc<F, G>(
     creds: &Credentials,
     config: &crate::cloud::CloudConfig,
     factory: &std::sync::Arc<std::sync::Mutex<crate::rtc::BridgeFactory>>,
     gate_public: &std::sync::atomic::AtomicBool,
+    ws_url: Option<&str>,
     state: &mut HostState,
     on_state: &mut F,
     on_note: &mut G,
@@ -561,98 +685,152 @@ where
 {
     use tungstenite::Message;
 
-    let ice_servers = match crate::cloud::fetch_ice_servers(
-        config,
-        &creds.device_token,
-        Duration::from_secs(8),
-    ) {
-        Ok(servers) => servers,
-        Err(err) => {
-            on_note(format!("ICE 服务器获取失败（{err}）· 仅 host candidate，同网段可用"));
-            Vec::new()
+    // Test injection (ws_url override) skips the cloud ICE fetch: the fake
+    // relay has no ice-servers endpoint and the relay path needs none.
+    let ice_servers = if ws_url.is_some() {
+        Vec::new()
+    } else {
+        match crate::cloud::fetch_ice_servers(config, &creds.device_token, Duration::from_secs(8)) {
+            Ok(servers) => servers,
+            Err(err) => {
+                on_note(format!("ICE 服务器获取失败（{err}）· 仅 host candidate，同网段可用"));
+                Vec::new()
+            }
         }
     };
-    let factory = factory.clone();
-    let mut host = crate::rtc::RtcHost::new(
-        ice_servers,
+    let make_factory = |factory: &std::sync::Arc<std::sync::Mutex<crate::rtc::BridgeFactory>>| {
+        let factory = factory.clone();
         Box::new(move |cid: &str| {
             let mut guard = factory.lock().unwrap();
             guard(cid)
-        }),
-    );
+        }) as crate::rtc::BridgeFactory
+    };
+    let mut host = crate::rtc::RtcHost::new(ice_servers, make_factory(factory));
+    // CHG-077: WSS relay fallback peers share the same bridge factory (and
+    // therefore the same retained PTY registry) as WebRTC peers.
+    let mut wss_host = crate::wss::WssHost::new(make_factory(factory));
 
-    let url = host_ws_url(creds);
+    let url = ws_url.map(|url| url.to_string()).unwrap_or_else(|| host_ws_url(creds));
     let (mut socket, _response) =
         tungstenite::connect(&url).map_err(|e| format!("信令连接失败：{e}"))?;
-    // Short read timeout: the tick drives RtcHost poll (UDP/str0m/bridge).
-    if let tungstenite::stream::MaybeTlsStream::Rustls(stream) = socket.get_mut() {
-        let _ = stream.get_mut().set_read_timeout(Some(Duration::from_millis(50)));
-    }
+    // Short read timeout: the tick drives RtcHost/WssHost poll. 10ms keeps
+    // relay retransmit/bridge latency low without busy-spinning.
+    set_ws_read_timeout(&mut socket, Duration::from_millis(10));
     let mut last_ping = std::time::Instant::now();
     loop {
         if !gate_public.load(std::sync::atomic::Ordering::Relaxed) {
             // Gate closed while online: drop the public route now
             // (§3.8 closing = reject new + drop existing on that route).
+            wss_host.shutdown("public gate closed");
             let _ = socket.close(None);
             *state = state.on_gate(HostGate::both_closed());
             on_state(state);
             return Ok(());
         }
+        // Drain every queued frame this tick (CHG-077): reading a single
+        // frame per 50ms tick capped relay throughput at 20msg/s. The first
+        // read waits out the tick; once a frame lands, a 2ms timeout drains
+        // the burst (bounded, so poll/heartbeat still run under flood).
+        let mut burst: Vec<String> = Vec::new();
+        let mut close_code: Option<u16> = None;
+        let mut read_error: Option<String> = None;
         match socket.read() {
-            Ok(Message::Text(text)) => {
-                if let Ok(msg) = parse_signal_msg(&text) {
-                    *state = state.on_msg(&msg);
-                    on_state(state);
-                    // Linkage: offer/ice/e2ee-pubkey/peer-leave feed the
-                    // peer manager; answer/pubkey/kick frames return here.
-                    let frames = host.handle_signal(&msg);
-                    for note in host.drain_notes() {
-                        on_note(note);
-                    }
-                    if !frames.is_empty() {
-                        on_note(format!("信令回帧 {} 条", frames.len()));
-                    }
-                    for frame in frames {
-                        socket
-                            .send(Message::Text(frame))
-                            .map_err(|e| format!("信令发送失败：{e}"))?;
-                    }
-                    if matches!(state, HostState::Denied { .. }) {
-                        let _ = socket.close(None);
-                        return Ok(());
-                    }
-                }
-            }
+            Ok(Message::Text(text)) => burst.push(text.to_string()),
             Ok(Message::Ping(payload)) => {
                 let _ = socket.send(Message::Pong(payload));
             }
             Ok(Message::Close(frame)) => {
-                let code = frame.map(|f| u16::from(f.code)).unwrap_or(0);
-                return Err(format!("信令关闭（{code}）"));
+                close_code = Some(frame.map(|f| u16::from(f.code)).unwrap_or(0));
             }
             Ok(_) => {}
-            Err(tungstenite::Error::Io(e))
-                if e.kind() == std::io::ErrorKind::WouldBlock
-                    || e.kind() == std::io::ErrorKind::TimedOut =>
-            {
-                if last_ping.elapsed() >= Duration::from_secs(30) {
-                    socket
-                        .send(Message::Ping(Vec::new()))
-                        .map_err(|e| format!("信令心跳失败：{e}"))?;
-                    last_ping = std::time::Instant::now();
+            Err(e) if is_read_timeout(&e) => {}
+            Err(e) => read_error = Some(format!("信令读失败：{e}")),
+        }
+        if !burst.is_empty() && close_code.is_none() && read_error.is_none() {
+            set_ws_read_timeout(&mut socket, Duration::from_millis(2));
+            for _ in 0..255 {
+                match socket.read() {
+                    Ok(Message::Text(text)) => burst.push(text.to_string()),
+                    Ok(Message::Ping(payload)) => {
+                        let _ = socket.send(Message::Pong(payload));
+                    }
+                    Ok(Message::Close(frame)) => {
+                        close_code = Some(frame.map(|f| u16::from(f.code)).unwrap_or(0));
+                        break;
+                    }
+                    Ok(_) => {}
+                    Err(e) if is_read_timeout(&e) => break,
+                    Err(e) => {
+                        read_error = Some(format!("信令读失败：{e}"));
+                        break;
+                    }
                 }
             }
-            Err(e) => return Err(format!("信令读失败：{e}")),
+            set_ws_read_timeout(&mut socket, Duration::from_millis(10));
         }
-        // Drive peers every tick; dead peers are kicked so the controller
-        // sees an explicit end instead of hanging (bridge already notified,
-        // PTY session retained).
+        for text in &burst {
+            if let Ok(msg) = parse_signal_msg(text) {
+                *state = state.on_msg(&msg);
+                on_state(state);
+                // Linkage: offer/ice feed RtcHost, relay-* feed WssHost,
+                // e2ee-pubkey/peer-leave feed both (whichever transport the
+                // controller chose owns the cid; the other no-ops/stashes).
+                let frames = match &msg {
+                    SignalMsg::RelayOpen { .. }
+                    | SignalMsg::RelayData { .. }
+                    | SignalMsg::RelayAck { .. }
+                    | SignalMsg::RelayClose { .. } => wss_host.handle_signal(&msg),
+                    SignalMsg::E2eePubkey { .. } | SignalMsg::PeerLeave { .. } => {
+                        let mut frames = host.handle_signal(&msg);
+                        frames.extend(wss_host.handle_signal(&msg));
+                        frames
+                    }
+                    _ => host.handle_signal(&msg),
+                };
+                for note in host.drain_notes() {
+                    on_note(note);
+                }
+                for note in wss_host.drain_notes() {
+                    on_note(note);
+                }
+                for frame in frames {
+                    socket.send(Message::Text(frame)).map_err(|e| format!("信令发送失败：{e}"))?;
+                }
+                if matches!(state, HostState::Denied { .. }) {
+                    wss_host.shutdown("signaling denied");
+                    let _ = socket.close(None);
+                    return Ok(());
+                }
+            }
+        }
+        if let Some(code) = close_code {
+            wss_host.shutdown("signaling closed");
+            return Err(format!("信令关闭（{code}）"));
+        }
+        if let Some(reason) = read_error {
+            wss_host.shutdown("signaling read failed");
+            return Err(reason);
+        }
+        if last_ping.elapsed() >= Duration::from_secs(30) {
+            socket.send(Message::Ping(Vec::new())).map_err(|e| format!("信令心跳失败：{e}"))?;
+            last_ping = std::time::Instant::now();
+        }
+        // Drive peers every tick; dead WebRTC peers are kicked so the
+        // controller sees an explicit end instead of hanging (bridge
+        // already notified, PTY session retained). WssHost poll returns
+        // its own data/ack/close/kick frames to drain onto the WS.
         for note in host.drain_notes() {
             on_note(note);
         }
         for (cid, reason) in host.poll() {
             on_note(format!("控制端 {cid} 断开（{reason}）· PTY 会话保留"));
             let _ = socket.send(Message::Text(kick_frame(&cid)));
+        }
+        for frame in wss_host.poll() {
+            socket.send(Message::Text(frame)).map_err(|e| format!("信令发送失败：{e}"))?;
+        }
+        for note in wss_host.drain_notes() {
+            on_note(note);
         }
     }
 }
@@ -794,5 +972,250 @@ mod tests {
         assert_eq!(HostState::initial_gated(None, HostGate::both_open()), HostState::NotEnrolled);
         // Disconnect while gated stays gated (no reconnect loop).
         assert_eq!(HostState::GatedOff.on_disconnect("x"), HostState::GatedOff);
+    }
+    #[test]
+    fn relay_frames_parse_with_optional_fields() {
+        assert_eq!(
+            parse_signal_msg(
+                r#"{"t":"relay-open","v":1,"caps":{"terminal-bare":true,"e2ee-v1":true},"cid":"c1"}"#
+            )
+            .unwrap(),
+            SignalMsg::RelayOpen {
+                v: Some(1),
+                caps: vec!["e2ee-v1".into(), "terminal-bare".into()],
+                cid: Some("c1".into()),
+            }
+        );
+        assert_eq!(
+            parse_signal_msg(r#"{"t":"relay-data","cid":"c1","seq":3,"data":"AA=="}"#).unwrap(),
+            SignalMsg::RelayData {
+                cid: Some("c1".into()),
+                seq: Some(3),
+                data: Some("AA==".into())
+            }
+        );
+        assert_eq!(
+            parse_signal_msg(r#"{"t":"relay-ack","cid":"c1","ack":4}"#).unwrap(),
+            SignalMsg::RelayAck { cid: Some("c1".into()), ack: Some(4) }
+        );
+        assert_eq!(
+            parse_signal_msg(r#"{"t":"relay-close","cid":"c1","reason":"bye"}"#).unwrap(),
+            SignalMsg::RelayClose { cid: Some("c1".into()), reason: Some("bye".into()) }
+        );
+        // Malformed relay frames keep their missing fields visible so the
+        // wss layer rejects them instead of acting on defaulted values.
+        assert_eq!(
+            parse_signal_msg(r#"{"t":"relay-data","cid":"c1"}"#).unwrap(),
+            SignalMsg::RelayData { cid: Some("c1".into()), seq: None, data: None }
+        );
+    }
+
+    /// Fake cloud relay on 127.0.0.1: accepts host then controller,
+    /// forwards text frames both ways, stamps cid onto controller frames
+    /// that lack one (exactly the cloud relay contract), and can drop the
+    /// first controller relay-data frame to prove retransmission. Returns
+    /// (ws_url, forwarded_frame_count).
+    fn spawn_fake_relay(
+        drop_first_ctrl_data: bool,
+    ) -> (String, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let forwarded = std::sync::Arc::new(AtomicUsize::new(0));
+        let counter = forwarded.clone();
+        std::thread::spawn(move || {
+            // Identify peers by the role query, not accept order.
+            let mut host = None;
+            let mut ctrl = None;
+            for _ in 0..2 {
+                let (tcp, _) = listener.accept().unwrap();
+                let mut uri = String::new();
+                let socket = tungstenite::accept_hdr(
+                    tcp,
+                    |req: &tungstenite::handshake::server::Request,
+                     resp: tungstenite::handshake::server::Response| {
+                        uri = req.uri().to_string();
+                        Ok(resp)
+                    },
+                )
+                .unwrap();
+                if uri.contains("role=controller") {
+                    ctrl = Some(socket);
+                } else {
+                    host = Some(socket);
+                }
+            }
+            let mut host = host.unwrap();
+            let mut ctrl = ctrl.unwrap();
+            let _ = host.get_mut().set_read_timeout(Some(Duration::from_millis(5)));
+            let _ = ctrl.get_mut().set_read_timeout(Some(Duration::from_millis(5)));
+            // Room presence: host sees controller join, controller sees host.
+            let _ = host.send(tungstenite::Message::Text(
+                r#"{"t":"welcome","room":"r","role":"host","peerPresent":false}"#.into(),
+            ));
+            let _ = host.send(tungstenite::Message::Text(
+                r#"{"t":"peer-join","role":"controller","cid":"c1"}"#.into(),
+            ));
+            let _ = ctrl.send(tungstenite::Message::Text(
+                r#"{"t":"welcome","room":"r","role":"controller","peerPresent":true}"#.into(),
+            ));
+            let mut dropped = false;
+            loop {
+                let mut alive = true;
+                match ctrl.read() {
+                    Ok(tungstenite::Message::Text(text)) => {
+                        let mut value: serde_json::Value =
+                            serde_json::from_str(&text).unwrap_or(serde_json::json!({}));
+                        if drop_first_ctrl_data && !dropped && value["t"] == "relay-data" {
+                            dropped = true; // relay queue-full drop simulation
+                            continue;
+                        }
+                        if value.get("cid").is_none() {
+                            value["cid"] = serde_json::json!("c1");
+                        }
+                        counter.fetch_add(1, Ordering::Relaxed);
+                        if host.send(tungstenite::Message::Text(value.to_string())).is_err() {
+                            alive = false;
+                        }
+                    }
+                    Ok(tungstenite::Message::Ping(payload)) => {
+                        let _ = ctrl.send(tungstenite::Message::Pong(payload));
+                    }
+                    Ok(tungstenite::Message::Close(_)) => alive = false,
+                    Ok(_) => {}
+                    Err(e) if is_read_timeout(&e) => {}
+                    Err(_) => alive = false,
+                }
+                match host.read() {
+                    Ok(tungstenite::Message::Text(text)) => {
+                        counter.fetch_add(1, Ordering::Relaxed);
+                        if ctrl.send(tungstenite::Message::Text(text)).is_err() {
+                            alive = false;
+                        }
+                    }
+                    Ok(tungstenite::Message::Ping(payload)) => {
+                        let _ = host.send(tungstenite::Message::Pong(payload));
+                    }
+                    Ok(tungstenite::Message::Close(_)) => alive = false,
+                    Ok(_) => {}
+                    Err(e) if is_read_timeout(&e) => {}
+                    Err(_) => alive = false,
+                }
+                if !alive {
+                    let _ = host.close(None);
+                    let _ = ctrl.close(None);
+                    break;
+                }
+            }
+        });
+        (format!("ws://{addr}/ws?role=host"), forwarded)
+    }
+
+    #[test]
+    fn fake_relay_loopback_echo_with_dropped_first_data() {
+        use crate::bridge::TerminalBridge;
+        use std::sync::{Arc, Mutex};
+
+        // Echo bridge shared with assertions.
+        #[derive(Default)]
+        struct EchoState {
+            inbound: Vec<u8>,
+            outbound: std::collections::VecDeque<Vec<u8>>,
+        }
+        struct EchoBridge(Arc<Mutex<EchoState>>);
+        impl TerminalBridge for EchoBridge {
+            fn push_inbound(&mut self, bytes: &[u8]) -> Result<(), crate::bridge::BridgeError> {
+                let mut state = self.0.lock().unwrap();
+                state.inbound.extend_from_slice(bytes);
+                state.outbound.push_back(bytes.to_vec());
+                Ok(())
+            }
+            fn drain_outbound(&mut self) -> Vec<Vec<u8>> {
+                self.0.lock().unwrap().outbound.drain(..).collect()
+            }
+            fn on_disconnect(&mut self, _reason: &str) {}
+            fn is_disconnected(&self) -> bool {
+                false
+            }
+        }
+
+        // ICE-all-zero scenario: no offer/ice at all, only relay frames,
+        // and the relay drops the controller's first data frame (its
+        // E2EE handshake) so retransmission has to save the session.
+        let (url, forwarded) = spawn_fake_relay(true);
+        let state = Arc::new(Mutex::new(EchoState::default()));
+        let shared = state.clone();
+        let factory: crate::rtc::BridgeFactory = Box::new(move |_cid| {
+            Ok(Box::new(EchoBridge(shared.clone())) as Box<dyn TerminalBridge>)
+        });
+        let factory = Arc::new(Mutex::new(factory));
+        let gate = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let host_url = url.clone();
+        let host_thread = std::thread::spawn(move || {
+            let creds = creds();
+            let config = crate::cloud::CloudConfig::default();
+            let mut host_state = HostState::Connecting;
+            connect_once_rtc(
+                &creds,
+                &config,
+                &factory,
+                &gate,
+                Some(&host_url),
+                &mut host_state,
+                &mut |_| {},
+                &mut |_| {},
+            )
+        });
+
+        // Controller side: the real WSS client loop over the same relay.
+        let (input_tx, input_rx) = std::sync::mpsc::channel::<Vec<u8>>();
+        let (event_tx, event_rx) = std::sync::mpsc::channel();
+        let ctrl_url = url.replace("role=host", "role=controller");
+        let ctrl_thread = std::thread::spawn(move || {
+            let config = crate::cloud::CloudConfig::default();
+            crate::controller::run_controller_wss_with_ws_url(
+                &config,
+                "alice",
+                "my-laptop",
+                "test-token",
+                Some(ctrl_url),
+                input_rx,
+                move |event| {
+                    let _ = event_tx.send(event);
+                },
+            )
+        });
+
+        input_tx.send(b"relay echo\n".to_vec()).unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(15);
+        let mut received: Vec<u8> = Vec::new();
+        let mut connected = false;
+        while std::time::Instant::now() < deadline && received != b"relay echo\n" {
+            match event_rx.recv_timeout(Duration::from_millis(200)) {
+                Ok(crate::controller::ControllerEvent::Received(bytes)) => {
+                    received.extend_from_slice(&bytes);
+                }
+                Ok(crate::controller::ControllerEvent::State(state)) => {
+                    if matches!(state, crate::controller::ControllerState::Connected { .. }) {
+                        connected = true;
+                    }
+                }
+                Err(_) => {}
+            }
+        }
+        assert!(connected, "controller reached Connected over relay");
+        assert_eq!(received, b"relay echo\n", "echo roundtrip over fake relay");
+        assert_eq!(state.lock().unwrap().inbound, b"relay echo\n");
+        assert!(
+            forwarded.load(std::sync::atomic::Ordering::Relaxed) >= 6,
+            "relay forwarded open/ack/handshake/data/ack frames"
+        );
+        drop(input_tx);
+        let final_state = ctrl_thread.join().unwrap();
+        assert!(matches!(final_state, crate::controller::ControllerState::Disconnected { .. }));
+        // Controller socket closed -> relay closes host socket -> host loop
+        // returns (reconnect is the outer loop's job, not tested here).
+        let host_result = host_thread.join().unwrap();
+        assert!(host_result.is_err(), "host loop ended on relay close: {host_result:?}");
     }
 }

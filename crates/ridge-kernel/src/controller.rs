@@ -103,6 +103,10 @@ pub enum ControllerState {
     Negotiating {
         device: String,
     },
+    /// relay-open sent, waiting for relay-open-ack (CHG-077 WSS fallback).
+    RelayNegotiating {
+        device: String,
+    },
     /// DataChannel open, E2EE handshake in flight.
     E2eeHandshake {
         device: String,
@@ -128,6 +132,7 @@ impl ControllerState {
             ControllerState::ConnectingSignaling { device }
             | ControllerState::WaitingHost { device }
             | ControllerState::Negotiating { device }
+            | ControllerState::RelayNegotiating { device }
             | ControllerState::E2eeHandshake { device }
             | ControllerState::Connected { device }
             | ControllerState::Disconnected { device, .. }
@@ -210,6 +215,9 @@ pub fn controller_status_line(state: &ControllerState) -> String {
             format!("连接 {device} · 已入房，等待 host 上线（host 未在房）")
         }
         ControllerState::Negotiating { device } => format!("连接 {device} · WebRTC 协商中…"),
+        ControllerState::RelayNegotiating { device } => {
+            format!("连接 {device} · WSS relay 兜底协商中…")
+        }
         ControllerState::E2eeHandshake { device } => {
             format!("连接 {device} · DataChannel 已开，E2EE 握手中…")
         }
@@ -687,6 +695,205 @@ pub fn run_controller(
         if !was_connected && peer.is_connected() {
             state = state.on_e2ee_established();
             on_event(ControllerEvent::State(state.clone()));
+        }
+        for chunk in peer.drain_received() {
+            on_event(ControllerEvent::Received(chunk));
+        }
+        if let Some(reason) = peer.dead_reason().map(|r| r.to_string()) {
+            state = state.on_disconnect(&reason);
+            on_event(ControllerEvent::State(state.clone()));
+            let _ = socket.close(None);
+            return state;
+        }
+    }
+}
+
+// ---- Blocking WSS relay controller loop (CHG-077) ----
+
+/// Blocking controller session over the WSS relay fallback: same signaling
+/// socket and event seam as [`run_controller`], but the terminal stream
+/// rides `relay-open/data/ack/close` instead of a WebRTC DataChannel, for
+/// networks where ICE gathers zero candidates. No reconnect loop, same
+/// honesty rules as the WebRTC path.
+pub fn run_controller_wss(
+    config: &CloudConfig,
+    username: &str,
+    device: &str,
+    user_token: &str,
+    input_rx: std::sync::mpsc::Receiver<Vec<u8>>,
+    on_event: impl FnMut(ControllerEvent),
+) -> ControllerState {
+    run_controller_wss_with_ws_url(config, username, device, user_token, None, input_rx, on_event)
+}
+
+/// Same relay controller loop with an explicit signaling WS URL override
+/// (CHG-077 injection point for loopback fake-relay tests / self-hosted
+/// relay). `None` keeps the production tenant URL; the override is never
+/// logged (it may carry a token).
+#[allow(clippy::too_many_arguments)]
+pub fn run_controller_wss_with_ws_url(
+    _config: &CloudConfig,
+    username: &str,
+    device: &str,
+    user_token: &str,
+    ws_url: Option<String>,
+    input_rx: std::sync::mpsc::Receiver<Vec<u8>>,
+    mut on_event: impl FnMut(ControllerEvent),
+) -> ControllerState {
+    crate::ensure_crypto_provider();
+    use tungstenite::Message;
+
+    let mut state = ControllerState::ConnectingSignaling { device: device.to_string() };
+    on_event(ControllerEvent::State(state.clone()));
+    let mut peer = match crate::wss::WssController::new() {
+        Ok(peer) => peer,
+        Err(reason) => {
+            state = state.on_disconnect(&reason);
+            on_event(ControllerEvent::State(state.clone()));
+            return state;
+        }
+    };
+    let url =
+        ws_url.unwrap_or_else(|| controller_ws_url(device, username, user_token, "ridge-cli"));
+    let (mut socket, _response) = match tungstenite::connect(&url) {
+        Ok(pair) => pair,
+        Err(e) => {
+            state = state.on_disconnect(&format!("信令连接失败：{e}"));
+            on_event(ControllerEvent::State(state.clone()));
+            return state;
+        }
+    };
+    crate::signaling::set_ws_read_timeout(&mut socket, Duration::from_millis(10));
+    let mut open_sent = false;
+    let mut last_ping = Instant::now();
+    let mut last_state = state.clone();
+    loop {
+        // Frontend input -> peer (queued until E2EE is up).
+        loop {
+            match input_rx.try_recv() {
+                Ok(bytes) => {
+                    if let Err(reason) = peer.send_input(&bytes) {
+                        state = state.on_disconnect(&reason);
+                        on_event(ControllerEvent::State(state.clone()));
+                        return state;
+                    }
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => break,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    if open_sent {
+                        let _ = socket.send(Message::Text(peer.close_frame("controller closed")));
+                    }
+                    let _ = socket.close(None);
+                    state = state.on_disconnect("本端关闭");
+                    on_event(ControllerEvent::State(state.clone()));
+                    return state;
+                }
+            }
+        }
+        // Drain the whole burst each tick (same 20msg/s fix as the host).
+        let mut burst: Vec<String> = Vec::new();
+        let mut close_code: Option<u16> = None;
+        let mut read_error: Option<String> = None;
+        match socket.read() {
+            Ok(Message::Text(text)) => burst.push(text.to_string()),
+            Ok(Message::Ping(payload)) => {
+                let _ = socket.send(Message::Pong(payload));
+            }
+            Ok(Message::Close(frame)) => {
+                close_code = Some(frame.map(|f| u16::from(f.code)).unwrap_or(0));
+            }
+            Ok(_) => {}
+            Err(e) if crate::signaling::is_read_timeout(&e) => {}
+            Err(e) => read_error = Some(format!("信令读失败：{e}")),
+        }
+        if !burst.is_empty() && close_code.is_none() && read_error.is_none() {
+            crate::signaling::set_ws_read_timeout(&mut socket, Duration::from_millis(2));
+            for _ in 0..255 {
+                match socket.read() {
+                    Ok(Message::Text(text)) => burst.push(text.to_string()),
+                    Ok(Message::Ping(payload)) => {
+                        let _ = socket.send(Message::Pong(payload));
+                    }
+                    Ok(Message::Close(frame)) => {
+                        close_code = Some(frame.map(|f| u16::from(f.code)).unwrap_or(0));
+                        break;
+                    }
+                    Ok(_) => {}
+                    Err(e) if crate::signaling::is_read_timeout(&e) => break,
+                    Err(e) => {
+                        read_error = Some(format!("信令读失败：{e}"));
+                        break;
+                    }
+                }
+            }
+            crate::signaling::set_ws_read_timeout(&mut socket, Duration::from_millis(10));
+        }
+        for text in &burst {
+            let Ok(msg) = parse_signal_msg(text) else {
+                continue;
+            };
+            let host_present = matches!(&msg, SignalMsg::Welcome { peer_present: true, .. })
+                || matches!(&msg, SignalMsg::PeerJoin { role, .. } if role == "host");
+            if host_present && !open_sent {
+                for frame in peer.open_frames() {
+                    if socket.send(Message::Text(frame)).is_err() {
+                        state = state.on_disconnect("信令发送失败");
+                        on_event(ControllerEvent::State(state.clone()));
+                        return state;
+                    }
+                }
+                open_sent = true;
+                state = ControllerState::RelayNegotiating { device: device.to_string() };
+            } else if matches!(&msg, SignalMsg::Welcome { peer_present: false, .. }) && !open_sent {
+                state = ControllerState::WaitingHost { device: device.to_string() };
+            } else if matches!(msg, SignalMsg::PeerLeave { .. } | SignalMsg::Error { .. }) {
+                state = state.on_msg(&msg);
+            }
+            for frame in peer.handle_signal(&msg) {
+                if socket.send(Message::Text(frame)).is_err() {
+                    state = state.on_disconnect("信令发送失败");
+                    on_event(ControllerEvent::State(state.clone()));
+                    return state;
+                }
+            }
+            if peer.is_connected() {
+                state = state.on_e2ee_established();
+            } else if peer.is_open() && matches!(state, ControllerState::RelayNegotiating { .. }) {
+                state = state.on_channel_open();
+            }
+            if state != last_state {
+                on_event(ControllerEvent::State(state.clone()));
+                last_state = state.clone();
+            }
+            if matches!(state, ControllerState::Denied { .. }) {
+                let _ = socket.close(None);
+                return state;
+            }
+        }
+        if let Some(code) = close_code {
+            state = state.on_disconnect(&format!("信令关闭（{code}）"));
+            on_event(ControllerEvent::State(state.clone()));
+            return state;
+        }
+        if let Some(reason) = read_error {
+            state = state.on_disconnect(&reason);
+            on_event(ControllerEvent::State(state.clone()));
+            return state;
+        }
+        if last_ping.elapsed() >= Duration::from_secs(30) {
+            if socket.send(Message::Ping(Vec::new())).is_err() {
+                state = state.on_disconnect("信令心跳失败");
+                on_event(ControllerEvent::State(state.clone()));
+                return state;
+            }
+            last_ping = Instant::now();
+        }
+        for frame in peer.poll() {
+            if socket.send(Message::Text(frame)).is_err() {
+                state = state.on_disconnect("信令发送失败");
+                on_event(ControllerEvent::State(state.clone()));
+                return state;
+            }
         }
         for chunk in peer.drain_received() {
             on_event(ControllerEvent::Received(chunk));

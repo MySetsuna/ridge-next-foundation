@@ -15,6 +15,7 @@ pub mod rtc;
 pub mod session;
 pub mod share;
 pub mod signaling;
+pub mod wss;
 
 /// Install the process-level rustls CryptoProvider (ring) exactly once.
 /// ureq/tungstenite/rustls feature unification can enable both ring and

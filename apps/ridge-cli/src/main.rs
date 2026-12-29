@@ -12,7 +12,9 @@ use ridge_kernel::cloud::{
     CloudConfig, Credentials, KernelEntry, PollStatus, account_status_line, kernel_data_dir,
     load_credentials, poll_pairing, probe_health, request_pairing_code, save_credentials,
 };
-use ridge_kernel::controller::{ControllerEvent, device_lines, fetch_devices, run_controller};
+use ridge_kernel::controller::{
+    ControllerEvent, device_lines, fetch_devices, run_controller, run_controller_wss,
+};
 use ridge_kernel::discovery::probe;
 use ridge_kernel::session::{
     SessionStatus, clear_session, login_and_persist, resolve_session_from_env,
@@ -36,7 +38,7 @@ enum Command {
     Logout,
     Status,
     Devices,
-    Remote { device: String },
+    Remote { device: String, relay: bool },
     Pair { desktop: bool },
     Host { desktop: bool },
 }
@@ -88,7 +90,16 @@ fn parse_args(args: &[String]) -> Result<Command, String> {
         }
         Some("remote") => {
             let device = iter.next().cloned().ok_or("remote 需要设备名：ridge remote <device>")?;
-            Ok(Command::Remote { device })
+            let mut relay = false;
+            for arg in iter {
+                match arg.as_str() {
+                    // CHG-077: WSS relay fallback for networks where ICE
+                    // gathers zero candidates; default stays WebRTC.
+                    "--relay" => relay = true,
+                    other => return Err(format!("remote 不认识的参数：{other}")),
+                }
+            }
+            Ok(Command::Remote { device, relay })
         }
         Some(other) => Err(format!("不认识的命令：{other}")),
     }
@@ -106,7 +117,8 @@ fn print_help() {
          \x20 logout                 清除 CLI 持久化登录\n\
          \x20 status                 cloud 可达 / 登录 / 配对 / 桌面与 CLI 内核发现状态\n\
          \x20 devices                列出账号设备（需登录）\n\
-         \x20 remote <device>        连接远端设备终端（需登录，Ctrl+C 断开≠杀会话）\n\
+         \x20 remote <device> [--relay] 连接远端设备终端（需登录，Ctrl+C 断开≠杀会话；\n\
+         \x20                        --relay 走 WSS relay 兜底，ICE 全零网络用）\n\
          \x20 pair [--desktop]       生成配对码绑定本机设备（默认 CLI 目录，--desktop 桌面目录）\n\
          \x20 host [--desktop]       信令 host 上线（显式运行即开公网闸，Ctrl+C 下线）\n\
          \x20 --help                 本帮助\n\
@@ -212,7 +224,7 @@ fn cmd_devices() -> i32 {
     }
 }
 
-fn cmd_remote(device: &str) -> i32 {
+fn cmd_remote(device: &str, relay: bool) -> i32 {
     let (token, username) = match require_login() {
         Ok(pair) => pair,
         Err(code) => return code,
@@ -246,17 +258,21 @@ fn cmd_remote(device: &str) -> i32 {
         }
     });
     let config = CloudConfig::from_env();
-    let final_state =
-        run_controller(&config, &username, device, &token, input_rx, |event| match event {
-            ControllerEvent::State(state) => {
-                eprintln!("{}", ridge_kernel::controller::controller_status_line(&state));
-            }
-            ControllerEvent::Received(bytes) => {
-                let mut stdout = std::io::stdout().lock();
-                let _ = stdout.write_all(&bytes);
-                let _ = stdout.flush();
-            }
-        });
+    let on_event = |event| match event {
+        ControllerEvent::State(state) => {
+            eprintln!("{}", ridge_kernel::controller::controller_status_line(&state));
+        }
+        ControllerEvent::Received(bytes) => {
+            let mut stdout = std::io::stdout().lock();
+            let _ = stdout.write_all(&bytes);
+            let _ = stdout.flush();
+        }
+    };
+    let final_state = if relay {
+        run_controller_wss(&config, &username, device, &token, input_rx, on_event)
+    } else {
+        run_controller(&config, &username, device, &token, input_rx, on_event)
+    };
     eprintln!("{}", ridge_kernel::controller::controller_status_line(&final_state));
     0
 }
@@ -389,7 +405,7 @@ fn main() {
         },
         Ok(Command::Status) => cmd_status(),
         Ok(Command::Devices) => cmd_devices(),
-        Ok(Command::Remote { device }) => cmd_remote(&device),
+        Ok(Command::Remote { device, relay }) => cmd_remote(&device, relay),
         Ok(Command::Pair { desktop }) => cmd_pair(desktop),
         Ok(Command::Host { desktop }) => cmd_host(desktop),
         Err(reason) => {
@@ -426,13 +442,18 @@ mod tests {
         );
         assert_eq!(
             parse_args(&args(&["remote", "home-pc"])),
-            Ok(Command::Remote { device: "home-pc".into() })
+            Ok(Command::Remote { device: "home-pc".into(), relay: false })
+        );
+        assert_eq!(
+            parse_args(&args(&["remote", "home-pc", "--relay"])),
+            Ok(Command::Remote { device: "home-pc".into(), relay: true })
         );
     }
 
     #[test]
     fn parse_errors_are_honest() {
         assert!(parse_args(&args(&["remote"])).is_err());
+        assert!(parse_args(&args(&["remote", "home-pc", "--bogus"])).is_err());
         assert!(parse_args(&args(&["bogus"])).is_err());
         assert!(parse_args(&args(&["login", "--bogus"])).is_err());
         assert!(parse_args(&args(&["login", "--email"])).is_err());
