@@ -16,6 +16,9 @@ code_targets:
   - apps/ridge-desktop/src/panes.rs
   - docs/roadmap/01-product-shell.md
   - docs/design/design-system.md
+test_targets:
+  - crates/ridge-core/src/workspace.rs
+  - apps/ridge-desktop/src/panes.rs
 ---
 
 # M01 shell chrome

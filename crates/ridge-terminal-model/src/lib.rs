@@ -9,3 +9,16 @@ impl TerminalSize {
         Self { columns, rows }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn terminal_size_keeps_columns_and_rows_distinct() {
+        let size = TerminalSize::new(120, 40);
+        assert_eq!(size.columns, 120);
+        assert_eq!(size.rows, 40);
+        assert_ne!(size, TerminalSize::new(40, 120));
+    }
+}

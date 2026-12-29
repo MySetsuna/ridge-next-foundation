@@ -18,6 +18,8 @@ code_targets:
   - docs/upstream/zgx-adoption.md
   - docs/roadmap/00-foundation-and-validation.md
   - docs/architecture/workspace-layout.md
+test_targets:
+  - scripts/windows-zgx-compat.ps1
 ---
 
 # Local zgx main development integration

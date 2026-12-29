@@ -9,6 +9,8 @@ code_targets:
   - scripts/windows-terminal-matrix.ps1
   - docs/development/terminal-spike.md
   - docs/terminal/capability-matrix.md
+test_targets:
+  - scripts/windows-terminal-matrix.ps1
 ---
 
 # Matrix mouse attribution fix

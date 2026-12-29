@@ -8,6 +8,8 @@ parent: L1-PROJECT-001
 code_targets:
   - docs/design/product-ux.md
   - docs/design/design-system.md
+test_targets:
+  - scripts/windows-ridge-visual-regression.ps1
 ---
 
 # Ridge Next product and UX design

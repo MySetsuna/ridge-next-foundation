@@ -11,6 +11,8 @@ code_targets:
   - docs/upstream/zgx-adoption.md
   - docs/roadmap/00-foundation-and-validation.md
   - scripts/windows-terminal-matrix.ps1
+test_targets:
+  - scripts/windows-terminal-matrix.ps1
 ---
 
 # Mouse attribution corrected to ConPTY platform limitation

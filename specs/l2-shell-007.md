@@ -12,6 +12,10 @@ code_targets:
   - apps/ridge-desktop/src/panes.rs
   - apps/ridge-desktop/src/panels.rs
   - docs/roadmap/01-product-shell.md
+  - docs/roadmap/03-communication.md
+test_targets:
+  - apps/ridge-desktop/src/panels.rs
+  - crates/ridge-core/src/layout.rs
 ---
 
 # M01 commune and communion panels

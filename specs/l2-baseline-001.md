@@ -13,6 +13,11 @@ code_targets:
   - docs/development/build-and-test.md
   - docs/roadmap/00-foundation-and-validation.md
   - stc.cmd
+  - crates/ridge-terminal-model/Cargo.toml
+  - docs/decisions/ADR-0003-runtime-authority.md
+test_targets:
+  - crates/ridge-core/src/identity.rs
+  - crates/ridge-terminal-model/src/lib.rs
 ---
 
 # M00.1 repository baseline and toolchain record

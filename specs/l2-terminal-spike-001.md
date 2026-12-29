@@ -14,6 +14,12 @@ code_targets:
   - docs/development/terminal-spike.md
   - docs/terminal/capability-matrix.md
   - docs/roadmap/00-foundation-and-validation.md
+  - docs/architecture/terminal-pipeline.md
+  - docs/decisions/ADR-0002-terminal-boundary.md
+  - docs/roadmap/02-terminal.md
+test_targets:
+  - apps/ridge-terminal-spike/tests/vt_corpus.rs
+  - scripts/windows-terminal-spike.ps1
 ---
 
 # M00.4 terminal spike

@@ -19,6 +19,12 @@ code_targets:
   - scripts/windows-ridge-visual-regression.ps1
   - docs/roadmap/01-product-shell.md
   - docs/development/handoff.md
+test_targets:
+  - apps/ridge-desktop/src/panes.rs
+  - apps/ridge-desktop/src/views.rs
+  - apps/ridge-desktop/src/panels.rs
+  - scripts/windows-ridge-visual-regression.ps1
+  - scripts/windows-ridge-desktop-smoke.ps1
 ---
 
 # M01 implementation token convergence

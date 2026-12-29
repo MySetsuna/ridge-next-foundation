@@ -16,6 +16,21 @@ code_targets:
   - crates/ridge-core/src/layout.rs
   - docs/roadmap/01-product-shell.md
   - docs/archive/workspace-spike.md
+  - .gitattributes
+  - LICENSE
+  - opencode.json
+  - package.json
+  - package-lock.json
+  - rust-toolchain.toml
+  - rustfmt.toml
+  - docs/architecture/system-overview.md
+  - docs/design/README.md
+  - docs/development/design-system.md
+  - docs/governance/README.md
+  - docs/governance/change-template.md
+test_targets:
+  - crates/ridge-core/src/layout.rs
+  - crates/ridge-ui/src/tokens.rs
 ---
 
 # M01 shell foundation

@@ -14,6 +14,8 @@ code_targets:
   - docs/development/windows-zgx-compat.md
   - docs/roadmap/00-foundation-and-validation.md
   - docs/upstream/zgx-adoption.md
+test_targets:
+  - scripts/windows-zgx-compat.ps1
 ---
 
 # M00.2 Windows zgx compatibility validation

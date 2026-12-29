@@ -9,6 +9,9 @@ code_targets:
   - crates/ridge-core/src/layout.rs
   - crates/ridge-core/src/commune.rs
   - crates/ridge-core/src/lib.rs
+test_targets:
+  - crates/ridge-core/src/layout.rs
+  - crates/ridge-core/src/commune.rs
 ---
 
 # M01 data layer: layout extensions and commune domain types

@@ -1,12 +1,185 @@
 {
   "version": 1,
-  "changeId": "CHG-040",
-  "specHash": "f72c4d91db278c74012ab39ba18bf15619a69085bcecc616988c14ec9a041b6d",
+  "changeId": "CHG-062",
+  "specHash": "cb5aaec9974a7ef99d718490787edb5c58050a91586638596e4432dbed107291",
   "units": [
+    {
+      "id": "L2-BASELINE-001",
+      "level": "L2",
+      "nodeHash": "5bb1881daca727203204c88208cbb256ef5645804bdc2f165d6842dc3ddf5fb4",
+      "codeTargets": [
+        "crates/ridge-core/src/lib.rs",
+        "crates/ridge-core/src/events.rs",
+        "crates/ridge-core/src/identity.rs",
+        "crates/ridge-terminal-model/src/lib.rs",
+        "docs/development/build-and-test.md",
+        "docs/roadmap/00-foundation-and-validation.md",
+        "stc.cmd",
+        "crates/ridge-terminal-model/Cargo.toml",
+        "docs/decisions/ADR-0003-runtime-authority.md"
+      ],
+      "testTargets": [
+        "crates/ridge-core/src/identity.rs",
+        "crates/ridge-terminal-model/src/lib.rs"
+      ],
+      "status": "LOCKED"
+    },
+    {
+      "id": "L2-LOCAL-ZGX-001",
+      "level": "L2",
+      "nodeHash": "4299788f009e4db3fadc5f8f75a5308dd20cf2bafdb025616c926fed0439868d",
+      "codeTargets": [
+        "apps/ridge-desktop/Cargo.toml",
+        "apps/ridge-desktop/src/main.rs",
+        "Cargo.toml",
+        "Cargo.lock",
+        "README.md",
+        "AGENTS.md",
+        ".github/workflows/ci.yml",
+        "docs/development/build-and-test.md",
+        "docs/decisions/ADR-0001-zgx-as-native-gui.md",
+        "docs/upstream/zgx-adoption.md",
+        "docs/roadmap/00-foundation-and-validation.md",
+        "docs/architecture/workspace-layout.md"
+      ],
+      "testTargets": [
+        "scripts/windows-zgx-compat.ps1"
+      ],
+      "status": "LOCKED"
+    },
+    {
+      "id": "L2-PERF-001",
+      "level": "L2",
+      "nodeHash": "77ebb22c87f0e0609c6ca5e4c26ad821fa88904cb06efe39d5d354e2f1b3ff79",
+      "codeTargets": [
+        ".gitignore",
+        "Cargo.toml",
+        "Cargo.lock",
+        "bench/ridge-engine-bench/Cargo.toml",
+        "bench/ridge-engine-bench/Cargo.lock",
+        "bench/ridge-engine-bench/src/main.rs",
+        "scripts/windows-term-benchmark.ps1",
+        "docs/development/term-benchmark.md",
+        "docs/decisions/ADR-0001-zgx-as-native-gui.md",
+        "docs/roadmap/00-foundation-and-validation.md"
+      ],
+      "testTargets": [
+        "scripts/windows-term-benchmark.ps1"
+      ],
+      "status": "LOCKED"
+    },
+    {
+      "id": "L2-PRODUCT-DESIGN-001",
+      "level": "L2",
+      "nodeHash": "e0dc304b90b2adfc09bebac768378c54225c8fe7504fc6039047c13b7c6a654d",
+      "codeTargets": [
+        "docs/design/product-ux.md",
+        "docs/design/design-system.md"
+      ],
+      "testTargets": [
+        "scripts/windows-ridge-visual-regression.ps1"
+      ],
+      "status": "LOCKED"
+    },
+    {
+      "id": "L2-PTY-MATRIX-001",
+      "level": "L2",
+      "nodeHash": "eaaeb34787d923e38cfe13a4f5e353e1990e28dc14679cce3ecba184a895db38",
+      "codeTargets": [
+        "Cargo.toml",
+        "Cargo.lock",
+        "apps/ridge-terminal-spike/Cargo.toml",
+        "apps/ridge-terminal-spike/src/main.rs",
+        "apps/ridge-terminal-spike/tests/vt_corpus.rs",
+        "scripts/windows-terminal-matrix.ps1",
+        "docs/terminal/capability-matrix.md",
+        "docs/development/terminal-spike.md",
+        "docs/roadmap/00-foundation-and-validation.md"
+      ],
+      "testTargets": [
+        "apps/ridge-terminal-spike/tests/vt_corpus.rs",
+        "scripts/windows-terminal-matrix.ps1"
+      ],
+      "status": "LOCKED"
+    },
+    {
+      "id": "L2-PTY-MATRIX-002",
+      "level": "L2",
+      "nodeHash": "99c3b4d246766930026d233887c90d3eefc2cf036b09c22f261dab76bdd301c2",
+      "codeTargets": [
+        "scripts/windows-terminal-matrix.ps1",
+        "docs/development/terminal-spike.md",
+        "docs/terminal/capability-matrix.md"
+      ],
+      "testTargets": [
+        "scripts/windows-terminal-matrix.ps1"
+      ],
+      "status": "LOCKED"
+    },
+    {
+      "id": "L2-PTY-MATRIX-003",
+      "level": "L2",
+      "nodeHash": "73cd0c04054911e44128f9ee4d3c5a4f2409af59612a227e65c253fd0860f84d",
+      "codeTargets": [
+        "docs/terminal/capability-matrix.md",
+        "docs/development/terminal-spike.md",
+        "docs/upstream/zgx-adoption.md",
+        "docs/roadmap/00-foundation-and-validation.md",
+        "scripts/windows-terminal-matrix.ps1"
+      ],
+      "testTargets": [
+        "scripts/windows-terminal-matrix.ps1"
+      ],
+      "status": "LOCKED"
+    },
+    {
+      "id": "L2-PTY-MATRIX-004",
+      "level": "L2",
+      "nodeHash": "7180187946e1fc2587102ecc6610bd6e60e26cade72ce9c68ef7da0712764d3f",
+      "codeTargets": [
+        "scripts/windows-terminal-matrix.ps1",
+        "docs/development/terminal-spike.md",
+        "docs/terminal/capability-matrix.md",
+        "docs/upstream/zgx-adoption.md",
+        "docs/roadmap/00-foundation-and-validation.md"
+      ],
+      "testTargets": [
+        "scripts/windows-terminal-matrix.ps1"
+      ],
+      "status": "LOCKED"
+    },
+    {
+      "id": "L2-REVIEW-001",
+      "level": "L2",
+      "nodeHash": "5dcfd3e5e368ea5c9e5f4d1f87985518fbc9416e556d862147ed666de7774910",
+      "codeTargets": [
+        "docs/upstream/zgx-adoption.md",
+        "docs/reviews/m00-architecture-review.md",
+        "docs/roadmap/00-foundation-and-validation.md",
+        "docs/reviews/prototype-visual-critique-001.md"
+      ],
+      "testTargets": [],
+      "status": "LOCKED"
+    },
+    {
+      "id": "L2-SHELL-002",
+      "level": "L2",
+      "nodeHash": "ede7eafd5c8872b2d95641511b8791f04869fc986896b2928851c5e9ccce8810",
+      "codeTargets": [
+        "crates/ridge-core/src/layout.rs",
+        "crates/ridge-core/src/commune.rs",
+        "crates/ridge-core/src/lib.rs"
+      ],
+      "testTargets": [
+        "crates/ridge-core/src/layout.rs",
+        "crates/ridge-core/src/commune.rs"
+      ],
+      "status": "LOCKED"
+    },
     {
       "id": "L2-SHELL-003",
       "level": "L2",
-      "nodeHash": "17b2ca667b652a3137ac40a2be85cc9696b59816f0cfa7fec29c6da070ba5a8b",
+      "nodeHash": "98dddb8ff81e3626f9f1fb4502112f4f36c081bde990400450da607edcf8b5ce",
       "codeTargets": [
         "Cargo.lock",
         "crates/ridge-ui/src/tokens.rs",
@@ -19,13 +192,16 @@
         "docs/roadmap/01-product-shell.md",
         "docs/design/design-system.md"
       ],
-      "testTargets": [],
+      "testTargets": [
+        "crates/ridge-core/src/workspace.rs",
+        "apps/ridge-desktop/src/panes.rs"
+      ],
       "status": "LOCKED"
     },
     {
       "id": "L2-SHELL-004",
       "level": "L2",
-      "nodeHash": "a4f9ec05641abb3b3461f0c44361eeec9cd841b55636e5edddec8cd4f6919aa9",
+      "nodeHash": "11b09d7fdc04ad16728eb84d7841ca7eb0e02cc35e7ed4812dc1003c9d59d85f",
       "codeTargets": [
         "Cargo.lock",
         "crates/ridge-core/src/lib.rs",
@@ -35,7 +211,10 @@
         "apps/ridge-desktop/src/views.rs",
         "docs/roadmap/01-product-shell.md"
       ],
-      "testTargets": [],
+      "testTargets": [
+        "crates/ridge-core/src/settings.rs",
+        "apps/ridge-desktop/src/views.rs"
+      ],
       "status": "LOCKED"
     },
     {
@@ -53,47 +232,213 @@
     {
       "id": "L2-SHELL-006",
       "level": "L2",
-      "nodeHash": "59b2ff49b8f2ea29cfbcf09fab5ba00113c368dc0c0f1d84a48d49582f3915ab",
+      "nodeHash": "d6189f788cbfcd3fbdac1528b1a433e67e3a44e115544043597c699f08e4d6ce",
       "codeTargets": [
         "apps/ridge-desktop/src/main.rs",
         "apps/ridge-desktop/src/panes.rs",
         "docs/roadmap/01-product-shell.md"
       ],
-      "testTargets": [],
+      "testTargets": [
+        "apps/ridge-desktop/src/panes.rs"
+      ],
       "status": "LOCKED"
     },
     {
       "id": "L2-SHELL-007",
       "level": "L2",
-      "nodeHash": "d476820cc66ac6f54093e894613183bd0ec05e7ad2d182408701d5bda5430399",
+      "nodeHash": "fa06f7d207564dd12070d432c86ef5bdd73732a2914391fcd45224cd378d28d5",
       "codeTargets": [
         "Cargo.lock",
         "crates/ridge-core/src/layout.rs",
         "apps/ridge-desktop/src/main.rs",
         "apps/ridge-desktop/src/panes.rs",
         "apps/ridge-desktop/src/panels.rs",
+        "docs/roadmap/01-product-shell.md",
+        "docs/roadmap/03-communication.md"
+      ],
+      "testTargets": [
+        "apps/ridge-desktop/src/panels.rs",
+        "crates/ridge-core/src/layout.rs"
+      ],
+      "status": "LOCKED"
+    },
+    {
+      "id": "L2-SHELL-008",
+      "level": "L2",
+      "nodeHash": "7e0cc5a9a796504862563e6acbb5bae2a841cdcbd20ad5579e5750a0abec6254",
+      "codeTargets": [
+        "apps/ridge-desktop/src/main.rs",
+        "apps/ridge-desktop/src/splash.rs",
+        "docs/roadmap/01-product-shell.md"
+      ],
+      "testTargets": [
+        "apps/ridge-desktop/src/splash.rs"
+      ],
+      "status": "LOCKED"
+    },
+    {
+      "id": "L2-SHELL-009",
+      "level": "L2",
+      "nodeHash": "64e7253db421ff9271ba33e5ccec6be1f9c03f7d90e6e3b247514820b399aac7",
+      "codeTargets": [
+        "apps/ridge-desktop/src/main.rs",
         "docs/roadmap/01-product-shell.md"
       ],
       "testTargets": [],
       "status": "LOCKED"
+    },
+    {
+      "id": "L2-SHELL-010",
+      "level": "L2",
+      "nodeHash": "c3d996f46ade1ee4bdbdf1a789098075151efa04fb88620b3b75f4f96ee8495d",
+      "codeTargets": [
+        "apps/ridge-desktop/src/panes.rs",
+        "apps/ridge-desktop/src/main.rs",
+        "apps/ridge-desktop/Cargo.toml",
+        "scripts/windows-ridge-desktop-smoke.ps1",
+        "docs/roadmap/01-product-shell.md"
+      ],
+      "testTargets": [
+        "apps/ridge-desktop/src/panes.rs",
+        "apps/ridge-desktop/src/conpty.rs",
+        "scripts/windows-ridge-desktop-smoke.ps1"
+      ],
+      "status": "LOCKED"
+    },
+    {
+      "id": "L2-SHELL-011",
+      "level": "L2",
+      "nodeHash": "ee0927455f487ed98db6a528f8a5482e60898cb2f85ede6bc4be13b184a87dfe",
+      "codeTargets": [
+        "apps/ridge-desktop/src/chrome.rs",
+        "apps/ridge-desktop/src/remote.rs",
+        "apps/ridge-desktop/src/panels.rs",
+        "apps/ridge-desktop/src/panes.rs",
+        "apps/ridge-desktop/src/views.rs",
+        "apps/ridge-desktop/src/main.rs",
+        "apps/ridge-desktop/src/ui.rs",
+        "apps/ridge-desktop/src/conpty.rs",
+        "scripts/windows-ridge-desktop-smoke.ps1",
+        "scripts/windows-conpty-provision.ps1",
+        "scripts/windows-ridge-visual-regression.ps1",
+        "docs/roadmap/01-product-shell.md",
+        "docs/development/handoff.md"
+      ],
+      "testTargets": [
+        "apps/ridge-desktop/src/panes.rs",
+        "apps/ridge-desktop/src/views.rs",
+        "apps/ridge-desktop/src/panels.rs",
+        "scripts/windows-ridge-visual-regression.ps1",
+        "scripts/windows-ridge-desktop-smoke.ps1"
+      ],
+      "status": "LOCKED"
+    },
+    {
+      "id": "L2-TERMINAL-SPIKE-001",
+      "level": "L2",
+      "nodeHash": "6079075cb996a780d2ab9b8e48685031164ba77d112e113675e8f2df729b36b3",
+      "codeTargets": [
+        "Cargo.toml",
+        "Cargo.lock",
+        "apps/ridge-terminal-spike/Cargo.toml",
+        "apps/ridge-terminal-spike/src/main.rs",
+        "scripts/windows-terminal-spike.ps1",
+        "docs/development/terminal-spike.md",
+        "docs/terminal/capability-matrix.md",
+        "docs/roadmap/00-foundation-and-validation.md",
+        "docs/architecture/terminal-pipeline.md",
+        "docs/decisions/ADR-0002-terminal-boundary.md",
+        "docs/roadmap/02-terminal.md"
+      ],
+      "testTargets": [
+        "apps/ridge-terminal-spike/tests/vt_corpus.rs",
+        "scripts/windows-terminal-spike.ps1"
+      ],
+      "status": "LOCKED"
+    },
+    {
+      "id": "L2-ZGX-COMPAT-001",
+      "level": "L2",
+      "nodeHash": "46e657971a488b64bcdd0ba6201833384648d97198c66c074ba725667a40805f",
+      "codeTargets": [
+        "Cargo.toml",
+        "Cargo.lock",
+        "apps/ridge-compat-probe/Cargo.toml",
+        "apps/ridge-compat-probe/src/main.rs",
+        "scripts/windows-zgx-compat.ps1",
+        "docs/development/windows-zgx-compat.md",
+        "docs/roadmap/00-foundation-and-validation.md",
+        "docs/upstream/zgx-adoption.md"
+      ],
+      "testTargets": [
+        "scripts/windows-zgx-compat.ps1"
+      ],
+      "status": "LOCKED"
     }
   ],
   "allowedPaths": [
+    ".github/workflows/ci.yml",
+    ".gitignore",
+    "AGENTS.md",
     "Cargo.lock",
+    "Cargo.toml",
+    "README.md",
+    "apps/ridge-compat-probe/Cargo.toml",
+    "apps/ridge-compat-probe/src/main.rs",
     "apps/ridge-desktop/Cargo.toml",
     "apps/ridge-desktop/src/chrome.rs",
+    "apps/ridge-desktop/src/conpty.rs",
     "apps/ridge-desktop/src/main.rs",
     "apps/ridge-desktop/src/panels.rs",
     "apps/ridge-desktop/src/panes.rs",
     "apps/ridge-desktop/src/remote.rs",
+    "apps/ridge-desktop/src/splash.rs",
+    "apps/ridge-desktop/src/ui.rs",
     "apps/ridge-desktop/src/views.rs",
+    "apps/ridge-terminal-spike/Cargo.toml",
+    "apps/ridge-terminal-spike/src/main.rs",
+    "apps/ridge-terminal-spike/tests/vt_corpus.rs",
+    "bench/ridge-engine-bench/Cargo.lock",
+    "bench/ridge-engine-bench/Cargo.toml",
+    "bench/ridge-engine-bench/src/main.rs",
+    "crates/ridge-core/src/commune.rs",
+    "crates/ridge-core/src/events.rs",
+    "crates/ridge-core/src/identity.rs",
     "crates/ridge-core/src/layout.rs",
     "crates/ridge-core/src/lib.rs",
     "crates/ridge-core/src/settings.rs",
     "crates/ridge-core/src/workspace.rs",
+    "crates/ridge-terminal-model/Cargo.toml",
+    "crates/ridge-terminal-model/src/lib.rs",
     "crates/ridge-ui/src/tokens.rs",
+    "docs/architecture/terminal-pipeline.md",
+    "docs/architecture/workspace-layout.md",
+    "docs/decisions/ADR-0001-zgx-as-native-gui.md",
+    "docs/decisions/ADR-0002-terminal-boundary.md",
+    "docs/decisions/ADR-0003-runtime-authority.md",
     "docs/design/design-system.md",
-    "docs/roadmap/01-product-shell.md"
+    "docs/design/product-ux.md",
+    "docs/development/build-and-test.md",
+    "docs/development/handoff.md",
+    "docs/development/term-benchmark.md",
+    "docs/development/terminal-spike.md",
+    "docs/development/windows-zgx-compat.md",
+    "docs/reviews/m00-architecture-review.md",
+    "docs/reviews/prototype-visual-critique-001.md",
+    "docs/roadmap/00-foundation-and-validation.md",
+    "docs/roadmap/01-product-shell.md",
+    "docs/roadmap/02-terminal.md",
+    "docs/roadmap/03-communication.md",
+    "docs/terminal/capability-matrix.md",
+    "docs/upstream/zgx-adoption.md",
+    "scripts/windows-conpty-provision.ps1",
+    "scripts/windows-ridge-desktop-smoke.ps1",
+    "scripts/windows-ridge-visual-regression.ps1",
+    "scripts/windows-term-benchmark.ps1",
+    "scripts/windows-terminal-matrix.ps1",
+    "scripts/windows-terminal-spike.ps1",
+    "scripts/windows-zgx-compat.ps1",
+    "stc.cmd"
   ],
   "testCommand": [
     "cargo",
@@ -108,15 +453,15 @@
     "apps/ridge-compat-probe/Cargo.toml": "37993cad36ebe0d7f8b535ab5f87d92723904b42c7f24eda23fe0260681f4af3",
     "apps/ridge-compat-probe/src/main.rs": "bb350d9500067fa4a77a2435cbe72790f20dbf6c08cc8bfedb7a5618793e8900",
     "apps/ridge-desktop/Cargo.toml": "717a1637cd8c47f857e520f4b49f63938423c84c227fe803e2a452be4ccffc08",
-    "apps/ridge-desktop/src/chrome.rs": "196cd406f6bb5888a06a51665876d56d7c33c0c31ba7a449f74b17979fc7c232",
+    "apps/ridge-desktop/src/chrome.rs": "4f22c4cbbe4b55d92e54b995f8192b2eea5ac3563b1882de2e4816daa4ba916d",
     "apps/ridge-desktop/src/conpty.rs": "06d7b09d678bf7787051c5100c1577d7e717980fc489f7c390a0af2bec7afcbf",
-    "apps/ridge-desktop/src/main.rs": "df826116eef4fdf54f305872c20f902a0c0a32930fcc4620cd049806d10504da",
-    "apps/ridge-desktop/src/panels.rs": "bd95122856069794ab239d3bcafb0fdcdbd7d7bb666a4634cb53224e97ee65ef",
-    "apps/ridge-desktop/src/panes.rs": "b4e0e3c2c73943ffb0c1b1fbb55012cfa8ab6fbb1c365e9490715e5b4d16fb67",
+    "apps/ridge-desktop/src/main.rs": "9ab951b208131f7e85905b72789a027804f45b43c8376c473dcbb248aa988ff6",
+    "apps/ridge-desktop/src/panels.rs": "12f77a99f8a40ee8c4bd3ff01764184480907eb0d4636bb46a03bd9f79252f6e",
+    "apps/ridge-desktop/src/panes.rs": "72ffb50f6d23f51ec20e7a66d9477ed2a43dda5070f28aba1eda2115bd957365",
     "apps/ridge-desktop/src/remote.rs": "53032eeb1335a5f76b0c025e6f1eac7b522c25e8b9f80ee0bae5abf1dff3b123",
-    "apps/ridge-desktop/src/splash.rs": "4f692cf12ccd7db80b4fb01e9d428ffb0861f8de2ba34ee06b0d8fd087558604",
+    "apps/ridge-desktop/src/splash.rs": "860e3d38910813f7ca7cec222efd03031a0c8de3759b59028f286030f96e02d9",
     "apps/ridge-desktop/src/ui.rs": "e05be87cfc03f8194c84ce466c9bdbefc6f42576e2aa456db6b9dcb7ad8ba60c",
-    "apps/ridge-desktop/src/views.rs": "8adb827c91d45391428297d9203a284754d3711144fb5d15782c31b3044098b5",
+    "apps/ridge-desktop/src/views.rs": "33f762955ba71a0d69722c6ef82e3381688e27b841ade82f47fa8faf28e3a65a",
     "apps/ridge-terminal-spike/Cargo.toml": "0720dea5afd43183e0f05022e8e6c1f9d7cb73d10cf0537e9ace7c725f62d009",
     "apps/ridge-terminal-spike/src/main.rs": "e6ca080b5392029fbf5d8d425b38d94af1b8a1aa5011bb76a9bb91376bcaa558",
     "apps/ridge-terminal-spike/tests/vt_corpus.rs": "887ac9386eea5c49a15459601bf948dc7a67b2270c91b29cfafdb9e5129afdd5",
@@ -165,12 +510,12 @@
     "changes/CHG-038.md": "624060fb7bf64f84ea73503b80ba8896973df4b0a6cb33b39b4efd831f238528",
     "changes/CHG-039.md": "82bf5f3e3344fcd437bd3d53d6bbb1ace1231a8f504a2c7c0a9f12b2aa73ed3e",
     "changes/CHG-040.md": "d8ba18108838d732e2fcd4797d4c8ec94817efa7e3afe1f6cccdc38e4263d304",
-    "changes/CHG-041.md": "5846f73b229c061ac084e914fcedbcb48e8ba822d7895d7577697e25eb2f0631",
-    "changes/CHG-042.md": "d390d7e03c5702cdb08d90b0e4e07b3789d4dd7c286b098986ae7477fc0f566e",
-    "changes/CHG-043.md": "51bfb12b0112475e5b1b6dfbbf6e60a096fcc06682f7b2e18fdecdfa40056c7f",
+    "changes/CHG-041.md": "57c1cf3886bd79d3821115d76e7e97a22a930c99ff7277d5b1c7a16dd68031d1",
+    "changes/CHG-042.md": "16a0103a55d47639ad120bfd7f8338c21503c2513618340ba3dab29f564fd833",
+    "changes/CHG-043.md": "48f0fe35e306c1bc3eacb023382ca789f14de5bd98aed638f00839289db75a42",
     "changes/CHG-044.md": "3423d5e48395bc6ba8d4365971c26100a627667fbfa07851ac29892df1dfabd0",
-    "changes/CHG-045.md": "f846452b091b8b38af479d10d8d56b1d5ad9ad0c46101041f72483ff66843bd7",
-    "changes/CHG-046.md": "b99c0354f48785807fd9e1c12f0231c5828f3cf740092905c8986db9410b755f",
+    "changes/CHG-045.md": "c860ae59c51924d9e946589e03e76b5656d16067153ef66f776419f8026868d4",
+    "changes/CHG-046.md": "1f68dec472296b0ddd45f25bef4413c810e866bc76875a95ef037d0c3d95653f",
     "changes/CHG-047.md": "15fd4842111a12753ed6b325e1b51ac0d0978b6fafc657b984541a6341493625",
     "changes/CHG-048.md": "4602be2855c0f6347abd60ccf147216e8fd99eaa19523f3b06c5eab42f69ef89",
     "changes/CHG-049.md": "529cd52522a073859528a2b22f00213658dec3bd0d98aaff467ca26d5d98130c",
@@ -180,22 +525,23 @@
     "changes/CHG-053.md": "c2cb44e4f259e3a7a6cbba2fd5d5207b20ebcb13ac5f49f35b9e436eb14ece5f",
     "changes/CHG-054.md": "fd01658d2628baa052520edafc40b9fb5077392b477be303559ec8255874686f",
     "changes/CHG-055.md": "c15e7ce66b714209ae22f2289117c97239b6af89ee63b9724bd7c820b9e1f216",
-    "changes/CHG-056.md": "9db8996763912f20b197c2adc307c6b16cad6af930b6f74b8888bfe3fe625718",
-    "changes/CHG-057.md": "5ec741bfed7137c1cccc58540a9011bfa084d71d4a276bb5d1ea34ce99d5a461",
-    "changes/CHG-058.md": "594da739b6a01fe72cf3fe946200cc3cbdf45a6028f83e557d7305c615460b16",
-    "changes/CHG-059.md": "1165864010a301a73df9050f87e4816eab018a16ea4c778f168d08e2728ad007",
-    "changes/CHG-060.md": "501fd7a4ef69035b82754fcd6e4b004be7eb6fba223d41e5cab96581b70a8dae",
+    "changes/CHG-056.md": "fc5d32dc3bf7bad0a582364b6163c8d84ebed5466868363b2d5c81befcc5f73d",
+    "changes/CHG-057.md": "31e3bdbdcc25f003855969bd301441e4b2b6ffa128426ef34aea0415b05b80e4",
+    "changes/CHG-058.md": "1a30fef6f64c52067f5712e437f745d4e0c70dafd65a750da59a1f0b2c689e44",
+    "changes/CHG-059.md": "ea99f915001a7a254ad9eedc390a930e09b9ce0e1caeceeae7aef1449b17d298",
+    "changes/CHG-060.md": "40b9ac62c9a1021a28518ea654a8bfa272fd227fb9aeea4d34c747e31ddc9645",
     "changes/CHG-061.md": "8e2ef929a28db75b12aa2ca812526c9fa5bf82257f07d18a805022f3fec27ef9",
+    "changes/CHG-062.md": "89c6e089a9bc04f2758d4c941f14358f34e47215978230608880bd2f2a93d271",
     "crates/ridge-core/Cargo.toml": "d59864971469015b41baa35df7fa1e5dfe3cdc33cc8ae84a63c4d2c04ea3c5e6",
     "crates/ridge-core/src/commune.rs": "30ffabaab971f8ac3206d2bb7d3ce1666c01d7ff352968f34c23a4c567728d48",
     "crates/ridge-core/src/events.rs": "59ef80d9276504e1e659a89687aabfb1b6823f4af031fb04747bca2e35d0a195",
-    "crates/ridge-core/src/identity.rs": "4e200051b3f2444c76f7bd83fd9cbff8946d2ddd59dc56d9d47452662ef1b461",
-    "crates/ridge-core/src/layout.rs": "34e02132593450fe24e50476f268514168e7a3123a82909966760c80dcf9b6bc",
+    "crates/ridge-core/src/identity.rs": "949d517b1914fdadf290fcfb86b4c0f4d65952613c31704e8bff3595cee3efe0",
+    "crates/ridge-core/src/layout.rs": "9484e205e3b766e3ca82eb62d3211567fdcd672e94fa562bef6fcd6c7ae6c84e",
     "crates/ridge-core/src/lib.rs": "e6f2491acd825b6adf3859b5f8100854df1abb7f3726d5e56106afdab51ff108",
     "crates/ridge-core/src/settings.rs": "d7931b6f58515c05fa3ede9b5f0cfb8917363f584e63812e5219a95fb891caa8",
     "crates/ridge-core/src/workspace.rs": "a6556abe4e0e795c985bf364d7ff2841d8a502a8fbb1238cdbc8922d216adb1e",
     "crates/ridge-terminal-model/Cargo.toml": "6b994c49a80ddd3b8e174f3f27d11c0dddfa2451cd6a10c11998e7e839517d0d",
-    "crates/ridge-terminal-model/src/lib.rs": "0c319258ee6c04e931d8bf504e89097bd194d35f1343fd5d973b156cc67a854f",
+    "crates/ridge-terminal-model/src/lib.rs": "85a6e48e371cc85c0852cbf6b84d7d9393b21113776046119f60d3b7f639365c",
     "crates/ridge-ui/Cargo.toml": "730a94273ea3a8949f6e804e7ad439affdfc029204b60c5da47e9a33adc8457e",
     "crates/ridge-ui/src/lib.rs": "3d8b0d55f6df1cd53a4038725bdf90c1c91f23ea52abb2d3939a0c8e9afca146",
     "crates/ridge-ui/src/tokens.rs": "20f6abb438c87d3831d0ca5f507ca4b753d6feb235f4f8ffbca24cda82e18458",
@@ -210,7 +556,7 @@
     "docs/design/README.md": "9ab6f3762f86f96991bffb12ebf2974b8f8e6d3d46bf4c466477afb75e3351d0",
     "docs/development/build-and-test.md": "1d90a9224e86f6e3e48332659a2d7b36a4489d32af412c7b1a86ab753fccf521",
     "docs/development/design-system.md": "919e50c0c2cb727f4513394aaad120165e9d129d76a98f8184de56b051747d26",
-    "docs/development/handoff.md": "1012770357c2e7d1c5bc0e8e4406d2a6d3880e3a50b9f5fc5ad09533c60193d0",
+    "docs/development/handoff.md": "dc794c9b57532ef11a03b8c9d95b2e95cc73388b1fb1d9e045f3fbf909050976",
     "docs/development/term-benchmark.md": "bf2b55780c93c8e9d0cd177433bd5fe5c711d741cfd570f7c4dcff7b2f1f452d",
     "docs/development/terminal-spike.md": "ade9fb31367cf759cab826280ba4a9c77c80351df6b1ef12d755df5f7d7527d3",
     "docs/development/windows-zgx-compat.md": "c00e719e5069a1ac14309459c47fe4ca6d46e601b1eb73ce1b2b506b5f967935",
@@ -232,38 +578,38 @@
     "rust-toolchain.toml": "3e18e70208ee460635e239a91c142cf67371feafb718b05617ff06f388bf96df",
     "rustfmt.toml": "3b655e03a7c313a9d7e0a1973f446b16ce622bd3e31265004aae76e9f388dcdb",
     "scripts/windows-conpty-provision.ps1": "555fbf4951d972203be0d0c540da9eaf24ef3bafe05f2e92891b0f0d2483fd5b",
-    "scripts/windows-ridge-desktop-smoke.ps1": "5c3dbe85335024950009fa1491c3ebebd3f010f0044d53399b5368989d7aa2ad",
+    "scripts/windows-ridge-desktop-smoke.ps1": "a49b51e6de93d92773da18390fdab7efa6ba58fc384ac1a916b6c54580e464e4",
     "scripts/windows-ridge-visual-regression.ps1": "e33bbd8176ee4a1081d7e1c46219bea32a7a7c4c1b520262c775dd27cddac61d",
     "scripts/windows-term-benchmark.ps1": "61ff532af6db966c859e34f0ba3f873dc0632643ac6c08cf3f9c83792aafdb41",
     "scripts/windows-terminal-matrix.ps1": "ad532bc29fe50d9ea570c7d2291ae79aed02a1d1b6d4d97d5cefdbacac33ad58",
     "scripts/windows-terminal-spike.ps1": "f88ce38e547ff84d6145bb108a49df9d47c0fc60695f53cccaf2d26df236735a",
     "scripts/windows-zgx-compat.ps1": "31d51378e96d44dfb1e35ae1f57e2d6dbc9a882b8b7fd350a5c2e981a5bd2adc",
     "specs/archive/l2-workspace-spike-001.md": "d2ecfa5b19d09b3b5379a46b9078f39bc0ec2045b37cbe10508edb2c2dd51eac",
-    "specs/l2-baseline-001.md": "97ac40c4de072596b955e47488e8e4bc0041f0f42fa8242a3c56ae5274a842cd",
-    "specs/l2-local-zgx-001.md": "0ebb4b00757201a379afbacd5f889f0d0859b13a18d7eb6d4d06904d16dcdbb5",
-    "specs/l2-perf-001.md": "273a846003d14cd52311ba0ff3c1f9920ca29c048b822fbea88464978fbf839d",
-    "specs/l2-product-design-001.md": "3ce0dcdd135e7ed660dbc40bce5f29a36acde2eb5b0bb14c436c7520ef331785",
-    "specs/l2-pty-matrix-001.md": "91701645caba4de0a7dc70cc3eec81b47d94498797d07c0e883b224d635b4b96",
-    "specs/l2-pty-matrix-002.md": "e63bb8e0a7a4f3d997f7394642a40f7efd8e22604b04ab2e1a31669d79f587ca",
-    "specs/l2-pty-matrix-003.md": "189d2c566de59ea08428ad2dacd7fdd1fecba66bec4c378a49045db6602e30d5",
-    "specs/l2-pty-matrix-004.md": "3d8b67492ef1bbbee4f0b0574677bcf207cba0b795bd6bac350f21a1fa36ada9",
+    "specs/l2-baseline-001.md": "27c5ec9583ee054a7b05e42e59850c776673e3546bb8f5267ee16840ef8b5ba6",
+    "specs/l2-local-zgx-001.md": "dfc5270adaf6045a06af696efbafc53e3fcd048c573abe9688956cbdf126fd07",
+    "specs/l2-perf-001.md": "9c73c4b8bd3842b446fce14c2b593a23b925c2769d3627f89fb8917440173be3",
+    "specs/l2-product-design-001.md": "038b8919c3e1d5f5ee48e929099cd3c01699d5f9653e0a0ae0b08ac96d71f6d5",
+    "specs/l2-pty-matrix-001.md": "abbcc40788d02c8fe07d1ac8249c36fd24288b67df29c55e2834450cb75059b9",
+    "specs/l2-pty-matrix-002.md": "599dfecc9c136ff73446b9318aab779c463be880635cf2525ddfb62c62a8549e",
+    "specs/l2-pty-matrix-003.md": "0bdbe37883011f9adccc8ae22bef5b64878e07a908ba7c03717587ec3d5f2527",
+    "specs/l2-pty-matrix-004.md": "8314e92e9205e212ead2ce4615c9b4d93813dc84636a9323a31b989ec5f93087",
     "specs/l2-review-001.md": "bcedf09c936b6df3fd690142cf75b7658194fa9051e9d0f8acc0f294e9e8a996",
-    "specs/l2-shell-001.md": "4b17d1ca9928c497b87f5cf489a2183f7d79a5a176d216ed2678a8c836b0c06b",
-    "specs/l2-shell-002.md": "ae287995d0861ed0202360f0c9766022e5b65f7e2e58b67f95530bee2eba3edc",
-    "specs/l2-shell-003.md": "64e68ddd7ad150fbcad91352443ddb1f295ca95ae370a731fcccc01bad1f8286",
-    "specs/l2-shell-004.md": "2b4693fff42ddd19292ecfa3637a56aa4dc55c268bf1c7cc1612a9ba5f0ca4a6",
+    "specs/l2-shell-001.md": "d2d47b86c080f7184d991d0db3948599aea55be8613c4d206d5bded0473faaf7",
+    "specs/l2-shell-002.md": "795cd1eac70ceea878352305a12b679f76249cc0fc5fb87509fca79155a54710",
+    "specs/l2-shell-003.md": "533e2bd6927440e664e56538ad6a2f22915e4c9f16aaf1b527a12cd562f7109d",
+    "specs/l2-shell-004.md": "9e4470a62fd9e20c3c3fb43a22540f99f2cb8598d78e45dd49519db52c14baa8",
     "specs/l2-shell-005.md": "3fa9f0f7f8b16040452fa67aa279874e91a6234e2ed2eab66776bf62b981e75d",
-    "specs/l2-shell-006.md": "86143cc501b52c2a42dcf608bea3c667da28ba5665e5efdf194de6eb344dde5c",
-    "specs/l2-shell-007.md": "fc896d1037f803a3dee1552eb47cc88f8b138a551dc5a2145143944bc20adee8",
-    "specs/l2-shell-008.md": "d7db7c542a6d88221522d0bed497c74a5e8661f0b065578f9d8ab1b1d0fc9d9e",
+    "specs/l2-shell-006.md": "908a961edf9f7ab45f41f58a83db41cef614fb7dd14c39ce7b6e4c14a6457026",
+    "specs/l2-shell-007.md": "6b057713ed51ff44852517a92ba18cf1131f6a047f09ab98bb4cadfc1bed7aef",
+    "specs/l2-shell-008.md": "f073f94aafcb16ac1c3f131bdd491428893af75fdae002b187949d2e66d750c7",
     "specs/l2-shell-009.md": "9d27863f7962670bd5c87c620a0eaf5a1e6ef96a714131434beb43cd26d88c79",
-    "specs/l2-shell-010.md": "7db46d8c649512fce4081447f6793d1ad342d81fcee1d9f44c36a4a9d6e79206",
-    "specs/l2-shell-011.md": "29d6138b84a6f10452ed79d4c9a01231ec39e6890f6fc7beb2a59d2e424a32ba",
-    "specs/l2-terminal-spike-001.md": "863b4b4488588db9b44b3f3a8af7a00fca75d8a92c8546bd5ad3b94979282779",
-    "specs/l2-zgx-compat-001.md": "ef6e102075f218f903897af2519528b0556a85a34a08a642ac5a5f9d33daef8a",
+    "specs/l2-shell-010.md": "c91857bff984b9f75d38fe68be0cbc459012a0350a440ac0da0eee63bc93c8e3",
+    "specs/l2-shell-011.md": "7840ed686a1e0194de8322cec02ed219862f842d57ac39a8e9af8ef8df0106f3",
+    "specs/l2-terminal-spike-001.md": "c74dda537dc43a195cb234b214430967500bc38dcfd75971000f35ad89653baa",
+    "specs/l2-zgx-compat-001.md": "cf322642ea6a2aaefaf7c34990d9b35fdc40f9f6d21291d3606e52090a440f1d",
     "specs/project.md": "f3552fd03e092f4e41c2c7c89cd1b9daf79468283df043a51ea06123eed022f5",
     "stc.cmd": "cd657bf5232cfffae64fc3764c9d4fbbec0eadfe1bf7bc6e246050f3473519d3"
   },
-  "buildId": "BUILD-f2256db444ba",
-  "manifestHash": "f2256db444baaa29fcd45f50e23e64ff6598dedcdff8ff8a532688f2dcfb38df"
+  "buildId": "BUILD-94b937b9ee66",
+  "manifestHash": "94b937b9ee66328b2dbae795e3efc85f524cae23a10e8179c49272a235f1159a"
 }

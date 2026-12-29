@@ -9,6 +9,8 @@ code_targets:
   - apps/ridge-desktop/src/main.rs
   - apps/ridge-desktop/src/splash.rs
   - docs/roadmap/01-product-shell.md
+test_targets:
+  - apps/ridge-desktop/src/splash.rs
 ---
 
 # M01 startup splash

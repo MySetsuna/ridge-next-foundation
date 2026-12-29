@@ -11,6 +11,8 @@ code_targets:
   - docs/terminal/capability-matrix.md
   - docs/upstream/zgx-adoption.md
   - docs/roadmap/00-foundation-and-validation.md
+test_targets:
+  - scripts/windows-terminal-matrix.ps1
 ---
 
 # WT conpty.dll wired into the mouse matrix

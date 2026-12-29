@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "changeId": "CHG-040",
+  "releasedOn": "2026-12-28",
+  "reason": "User explicitly authorized manual cleanup of the residual CHG-040 lock (archive first) on 2026-12-28, then directed Muse to advance directly without pc-mcp. CHG-040 implementation was already completed and verified on 2026-12-26/27; complete/verify/lock were blocked only because docs/development/handoff.md was committed after the lock and is outside its allowedPaths (POLICY_E_UNAUTHORIZED_DIFF).",
+  "originalLockBuildId": "BUILD-f2256db444ba",
+  "originalLockArchive": ".spectree/recoveries/CHG-040-BUILD-f2256db444ba.lock.json",
+  "originalApproval": {
+    "changeId": "CHG-040",
+    "specHash": "f72c4d91db278c74012ab39ba18bf15619a69085bcecc616988c14ec9a041b6d",
+    "approvedAt": "2026-12-27T08:41:18.033Z"
+  },
+  "nextChange": "CHG-041 approved 2026-12-28T15:16:52.636Z under the same specHash; lock to be created with .\\stc.cmd lock CHG-041 when a shell channel is available.",
+  "note": "Manual release only clears the residual lock. It does not by itself mark CHG-040 lifecycle complete in SpecTree; run stc complete/verify when possible."
+}

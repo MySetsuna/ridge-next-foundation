@@ -1,14 +1,18 @@
 #requires -Version 5.1
 <#
-M01 terminal usability smoke (CHG-030).
+M01 terminal usability smoke (CHG-030, extended CHG-060).
 
 Drives apps/ridge-desktop with real Win32 input: launch, wait for the READY
 line and the ConPTY ProcessChanged event, type a PowerShell command that sets
 the console title to RIDGE_PTY_OK into the focused terminal and require the
 TitleChanged TERM event to carry the marker (the input reached the PTY and the
-shell answered), press Ctrl+Shift+P and require the PALETTE open marker while
-the terminal still has focus, then close through the normal window path with
-exit code 0.
+shell answered), then the CHG-060 shell-completeness round trips (a .ps1
+file, a .cmd file with its exit code, Ctrl+C interrupting a sleep,
+backspace correction, Up-arrow history recall, clipboard paste, a
+wide-character title, and the shell grid size after a window resize - each
+proven by a TitleChanged marker, never by UI state alone), press
+Ctrl+Shift+P and require the PALETTE open marker while the terminal still
+has focus, then close through the normal window path with exit code 0.
 
 The Win32 keyboard helpers are recovered from the M00.3 workspace-spike smoke
 (git history: 1ef403b), trimmed to what a keyboard-only round trip needs.
@@ -67,6 +71,11 @@ public static class RidgeSmokeWin32 {
     [DllImport("user32.dll")] public static extern bool BringWindowToTop(IntPtr hWnd);
     [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int command);
     [DllImport("kernel32.dll")] public static extern uint GetCurrentThreadId();
+    [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr hWnd, int x, int y, int width, int height, bool repaint);
+    [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT rect);
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct RECT { public int Left; public int Top; public int Right; public int Bottom; }
 
     /// Take the foreground even when another app owns it: a plain
     /// SetForegroundWindow is refused unless the caller shares the current
@@ -242,6 +251,90 @@ try {
     Wait-Until { (Read-AppLog) -match 'TERM event TitleChanged \{ title: "[^"]*RIDGE_PTY_OK' } 'RIDGE_PTY_OK title change in TERM events' 20
     Write-Host 'RUNTIME roundtrip: typed input reached ConPTY and the shell reported RIDGE_PTY_OK back as a TERM event'
 
+    # --- CHG-060 shell completeness -------------------------------------
+    # Every step types into the focused terminal and waits for the shell to
+    # report a distinct console title back as a TERM event: the marker only
+    # appears if the keystrokes reached ConPTY, ran, and the output path
+    # carried the result back.
+    function Send-TerminalLine {
+        param([string]$Line, [string]$Marker, [string]$Description)
+        Ensure-Foreground $hwnd
+        [RidgeSmokeWin32]::TypeText($Line)
+        Start-Sleep -Milliseconds 250
+        [RidgeSmokeWin32]::Chord(0x0D)
+        Wait-Until { (Read-AppLog) -match "TERM event TitleChanged \{ title: ""[^""]*$Marker" } $Description 20
+        Write-Host "RUNTIME $Description"
+    }
+
+    # R-001: a multi-line .ps1 file runs in the pane (execution policy must
+    # not refuse it) and its wide-character output path works.
+    $ps1Path = Join-Path $OutDir 'ridge-smoke.ps1'
+    Set-Content -LiteralPath $ps1Path -Encoding UTF8 -Value @(
+        '$total = 0'
+        'foreach ($n in 1..3) { $total += $n }'
+        'if ($total -ne 6) { throw "sum $total" }'
+        '$Host.UI.RawUI.WindowTitle = ''RIDGE_PS1_OK'''
+    )
+    Send-TerminalLine "& '$ps1Path'" 'RIDGE_PS1_OK' 'ps1: multi-line .ps1 executed in the pane'
+
+    # R-002: a .cmd script runs and its exit code is visible to the shell.
+    $cmdPath = Join-Path $OutDir 'ridge-smoke.cmd'
+    Set-Content -LiteralPath $cmdPath -Encoding ASCII -Value @('@echo off', 'exit /b 3')
+    Send-TerminalLine "cmd /c `"$cmdPath`"; `$Host.UI.RawUI.WindowTitle=`"RIDGE_CMD_`$LASTEXITCODE`"" 'RIDGE_CMD_3' 'cmd: .cmd executed, exit code 3 reported'
+
+    # R-002: Ctrl+C interrupts a running command; the shell answers after.
+    Ensure-Foreground $hwnd
+    [RidgeSmokeWin32]::TypeText('Start-Sleep -Seconds 30')
+    Start-Sleep -Milliseconds 250
+    [RidgeSmokeWin32]::Chord(0x0D)
+    Start-Sleep -Seconds 2
+    [RidgeSmokeWin32]::Chord(0x11, 0x43)
+    Start-Sleep -Milliseconds 500
+    Send-TerminalLine "`$Host.UI.RawUI.WindowTitle='RIDGE_CTRLC_OK'" 'RIDGE_CTRLC_OK' 'ctrl-c: sleep interrupted, shell responsive'
+
+    # R-003: backspace edits the line before it runs (trailing X removed).
+    Ensure-Foreground $hwnd
+    [RidgeSmokeWin32]::TypeText("`$Host.UI.RawUI.WindowTitle='RIDGE_BKSP_OK'X")
+    Start-Sleep -Milliseconds 250
+    [RidgeSmokeWin32]::Chord(0x08)
+    [RidgeSmokeWin32]::Chord(0x0D)
+    Wait-Until { (Read-AppLog) -match 'TERM event TitleChanged \{ title: "[^"]*RIDGE_BKSP_OK' } 'backspace-corrected command' 20
+    Write-Host 'RUNTIME backspace: corrected line executed'
+
+    # R-003: Up-arrow recalls history - re-running the marker command must
+    # produce a second TitleChanged for it.
+    Send-TerminalLine "`$Host.UI.RawUI.WindowTitle='RIDGE_HIST_OK'" 'RIDGE_HIST_OK' 'history: seed command ran'
+    $histBefore = ([regex]::Matches((Read-AppLog), 'RIDGE_HIST_OK')).Count
+    Ensure-Foreground $hwnd
+    [RidgeSmokeWin32]::Chord(0x26)
+    Start-Sleep -Milliseconds 250
+    [RidgeSmokeWin32]::Chord(0x0D)
+    Wait-Until { ([regex]::Matches((Read-AppLog), 'RIDGE_HIST_OK')).Count -gt $histBefore } 'history recall re-ran the command' 20
+    Write-Host 'RUNTIME history: Up-arrow recalled and re-ran the command'
+
+    # R-003: clipboard paste (Ctrl+V) lands as input and runs.
+    Set-Clipboard -Value "`$Host.UI.RawUI.WindowTitle='RIDGE_PASTE_OK'"
+    Ensure-Foreground $hwnd
+    [RidgeSmokeWin32]::Chord(0x11, 0x56)
+    Start-Sleep -Milliseconds 400
+    [RidgeSmokeWin32]::Chord(0x0D)
+    Wait-Until { (Read-AppLog) -match 'TERM event TitleChanged \{ title: "[^"]*RIDGE_PASTE_OK' } 'pasted command' 20
+    Write-Host 'RUNTIME paste: Ctrl+V pasted command executed'
+
+    # R-003: wide characters type, echo and report back intact.
+    Send-TerminalLine "`$Host.UI.RawUI.WindowTitle='RIDGE_宽字符_OK'" 'RIDGE_宽字符_OK' 'wide-char: CJK title round trip'
+
+    # R-004: after a window resize the shell grid follows (the prompt's
+    # column count is the shell's own report, not the UI's claim).
+    $rect = New-Object RidgeSmokeWin32+RECT
+    Assert-True ([RidgeSmokeWin32]::GetWindowRect($hwnd, [ref]$rect)) 'GetWindowRect failed'
+    $origW = $rect.Right - $rect.Left
+    $origH = $rect.Bottom - $rect.Top
+    Assert-True ([RidgeSmokeWin32]::MoveWindow($hwnd, $rect.Left, $rect.Top, [int]($origW * 0.7), [int]($origH * 0.8), $true)) 'MoveWindow shrink failed'
+    Start-Sleep -Milliseconds 800
+    Send-TerminalLine "`$Host.UI.RawUI.WindowTitle=`"RIDGE_SIZE_`$(`$Host.UI.RawUI.WindowSize.Width)x`$(`$Host.UI.RawUI.WindowSize.Height)`"" 'RIDGE_SIZE_\d+x\d+' 'resize: shell grid reported after shrink'
+    Assert-True ([RidgeSmokeWin32]::MoveWindow($hwnd, $rect.Left, $rect.Top, $origW, $origH, $true)) 'MoveWindow restore failed'
+    Start-Sleep -Milliseconds 500
     # Ctrl+Shift+P while the terminal has focus: the palette marker must
     # appear (the terminal did not swallow the chord).
     Ensure-Foreground $hwnd
@@ -264,7 +357,7 @@ try {
     Assert-True ($log -match '(?m)^PALETTE open\r?$') 'palette marker missing'
     Write-Host "RUNTIME close: normal window close, exit code 0"
     Write-Host "RUNTIME evidence log: $stdoutPath"
-    Write-Host 'PASS: ridge-desktop terminal usability (launch, READY, ConPTY ProcessChanged, PTY echo round trip, Ctrl+Shift+P palette, normal close)'
+    Write-Host 'PASS: ridge-desktop terminal usability (launch, READY, ConPTY ProcessChanged, PTY echo round trip, .ps1/.cmd+exit code, Ctrl+C, backspace, history, paste, wide char, resize grid, Ctrl+Shift+P palette, normal close)'
 }
 finally {
     if ($process -and -not $process.HasExited) {

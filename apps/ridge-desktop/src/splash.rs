@@ -476,3 +476,32 @@ pub fn view(elapsed: Signal<f32>) -> View {
         }))
         .child(caption(caption_elapsed))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn flatten_parses_move_line_and_implicit_line_tos() {
+        assert_eq!(flatten("M0 0 L10 0 10 10"), vec![(0., 0.), (10., 0.), (10., 10.)]);
+        assert_eq!(flatten("M1.5-2.5"), vec![(1.5, -2.5)]);
+    }
+
+    #[test]
+    fn flatten_samples_cubic_to_its_endpoint() {
+        let pts = flatten("C0 10 10 10 10 0");
+        assert_eq!(pts.len(), 16);
+        assert_eq!(*pts.last().unwrap(), (10., 0.));
+    }
+
+    #[test]
+    fn ease_and_poly_helpers_hit_their_endpoints() {
+        assert!(ease(0.).abs() < 1e-6);
+        assert!((ease(1.) - 1.).abs() < 1e-6);
+        assert!(ease(0.5) > 0.5);
+        assert_eq!(poly_len(&[[0., 0.], [3., 4.]]), 5.);
+        let circle = circle_poly(0., 0., 2.);
+        assert_eq!(circle.len(), 73);
+        assert!((circle[0].0 - 2.).abs() < 1e-6 && circle[0].1.abs() < 1e-6);
+    }
+}

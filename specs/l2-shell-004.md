@@ -13,6 +13,9 @@ code_targets:
   - apps/ridge-desktop/src/panes.rs
   - apps/ridge-desktop/src/views.rs
   - docs/roadmap/01-product-shell.md
+test_targets:
+  - crates/ridge-core/src/settings.rs
+  - apps/ridge-desktop/src/views.rs
 ---
 
 # M01 views: files, search, settings

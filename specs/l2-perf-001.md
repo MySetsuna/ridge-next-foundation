@@ -16,6 +16,8 @@ code_targets:
   - docs/development/term-benchmark.md
   - docs/decisions/ADR-0001-zgx-as-native-gui.md
   - docs/roadmap/00-foundation-and-validation.md
+test_targets:
+  - scripts/windows-term-benchmark.ps1
 ---
 
 # M00.5 performance comparison

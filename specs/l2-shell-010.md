@@ -11,6 +11,10 @@ code_targets:
   - apps/ridge-desktop/Cargo.toml
   - scripts/windows-ridge-desktop-smoke.ps1
   - docs/roadmap/01-product-shell.md
+test_targets:
+  - apps/ridge-desktop/src/panes.rs
+  - apps/ridge-desktop/src/conpty.rs
+  - scripts/windows-ridge-desktop-smoke.ps1
 ---
 
 # M01 terminal usability

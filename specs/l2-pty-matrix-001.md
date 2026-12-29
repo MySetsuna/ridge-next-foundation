@@ -15,6 +15,9 @@ code_targets:
   - docs/terminal/capability-matrix.md
   - docs/development/terminal-spike.md
   - docs/roadmap/00-foundation-and-validation.md
+test_targets:
+  - apps/ridge-terminal-spike/tests/vt_corpus.rs
+  - scripts/windows-terminal-matrix.ps1
 ---
 
 # M00 PTY minimum matrix

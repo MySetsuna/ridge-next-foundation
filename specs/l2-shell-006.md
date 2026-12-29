@@ -9,6 +9,8 @@ code_targets:
   - apps/ridge-desktop/src/main.rs
   - apps/ridge-desktop/src/panes.rs
   - docs/roadmap/01-product-shell.md
+test_targets:
+  - apps/ridge-desktop/src/panes.rs
 ---
 
 # M01 pane header title
