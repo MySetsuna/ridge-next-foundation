@@ -6,10 +6,11 @@
 
 use std::io::{Read, Write};
 use std::path::PathBuf;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use ridge_kernel::cloud::{
-    CloudConfig, KernelEntry, account_status_line, kernel_data_dir, load_credentials, probe_health,
+    CloudConfig, Credentials, KernelEntry, PollStatus, account_status_line, kernel_data_dir,
+    load_credentials, poll_pairing, probe_health, request_pairing_code, save_credentials,
 };
 use ridge_kernel::controller::{ControllerEvent, device_lines, fetch_devices, run_controller};
 use ridge_kernel::discovery::probe;
@@ -36,6 +37,8 @@ enum Command {
     Status,
     Devices,
     Remote { device: String },
+    Pair { desktop: bool },
+    Host { desktop: bool },
 }
 
 /// Pure argument parsing (unit-tested): unknown input is an honest error
@@ -63,6 +66,26 @@ fn parse_args(args: &[String]) -> Result<Command, String> {
         Some("logout") => Ok(Command::Logout),
         Some("status") => Ok(Command::Status),
         Some("devices") => Ok(Command::Devices),
+        Some("pair") => {
+            let mut desktop = false;
+            for arg in iter {
+                match arg.as_str() {
+                    "--desktop" => desktop = true,
+                    other => return Err(format!("pair 不认识的参数：{other}")),
+                }
+            }
+            Ok(Command::Pair { desktop })
+        }
+        Some("host") => {
+            let mut desktop = false;
+            for arg in iter {
+                match arg.as_str() {
+                    "--desktop" => desktop = true,
+                    other => return Err(format!("host 不认识的参数：{other}")),
+                }
+            }
+            Ok(Command::Host { desktop })
+        }
         Some("remote") => {
             let device = iter.next().cloned().ok_or("remote 需要设备名：ridge remote <device>")?;
             Ok(Command::Remote { device })
@@ -84,6 +107,8 @@ fn print_help() {
          \x20 status                 cloud 可达 / 登录 / 配对 / 桌面与 CLI 内核发现状态\n\
          \x20 devices                列出账号设备（需登录）\n\
          \x20 remote <device>        连接远端设备终端（需登录，Ctrl+C 断开≠杀会话）\n\
+         \x20 pair [--desktop]       生成配对码绑定本机设备（默认 CLI 目录，--desktop 桌面目录）\n\
+         \x20 host [--desktop]       信令 host 上线（显式运行即开公网闸，Ctrl+C 下线）\n\
          \x20 --help                 本帮助\n\
          \x20 --version              版本\n\
          \n\
@@ -236,6 +261,110 @@ fn cmd_remote(device: &str) -> i32 {
     0
 }
 
+/// Device Code Flow pairing (CHG-072, contract §4.4): print the code for
+/// the activate page, poll until bound/expired, persist the device token
+/// in the chosen entry's kernel data directory. The token never prints.
+fn cmd_pair(desktop: bool) -> i32 {
+    let config = CloudConfig::from_env();
+    let code = match request_pairing_code(&config, TIMEOUT) {
+        Ok(code) => code,
+        Err(err) => {
+            eprintln!("配对码生成失败：{err}");
+            return 1;
+        }
+    };
+    println!("配对码：{}", code.pairing_code);
+    println!(
+        "打开 {}/activate 输入配对码批准（{} 秒内有效）",
+        config.base_url().trim_end_matches('/'),
+        code.expires_in
+    );
+    println!("建议设备名：home2（避开已有设备名，以批准页填写为准）");
+    println!("等待批准…");
+    let _ = std::io::stdout().flush();
+    let deadline = Instant::now() + Duration::from_secs(code.expires_in.max(1));
+    loop {
+        match poll_pairing(&config, &code.poll_token, TIMEOUT) {
+            Ok(PollStatus::Pending) => {}
+            Ok(PollStatus::Expired) => {
+                eprintln!("配对码已过期，重新运行 ridge pair");
+                return 1;
+            }
+            Ok(PollStatus::Bound { token, device_name, username }) => {
+                let public_entry = config
+                    .tenant_host(&device_name, &username)
+                    .map(|host| format!("https://{host}"))
+                    .unwrap_or_default();
+                let creds =
+                    Credentials { username, device_name, public_entry, device_token: token };
+                let dir = if desktop { desktop_dir() } else { cli_dir() };
+                return match save_credentials(&dir, &creds) {
+                    Ok(()) => {
+                        println!("绑定成功：{}", account_status_line(Some(&creds)));
+                        println!("凭据已落{}数据目录", if desktop { "桌面" } else { "CLI" });
+                        0
+                    }
+                    Err(err) => {
+                        eprintln!("绑定成功但凭据落盘失败：{err}");
+                        1
+                    }
+                };
+            }
+            Err(err) => eprintln!("poll 失败（{err}），继续重试…"),
+        }
+        if Instant::now() >= deadline {
+            eprintln!("配对码已过期，重新运行 ridge pair");
+            return 1;
+        }
+        std::thread::sleep(Duration::from_secs(2));
+    }
+}
+
+/// Signaling host (CHG-073): explicit run opens the public gate; the
+/// kernel loop owns the WS, WebRTC peers and PTY sessions, this entry
+/// only projects state/note lines. Unpaired is an honest error.
+fn cmd_host(desktop: bool) -> i32 {
+    let dir = if desktop { desktop_dir() } else { cli_dir() };
+    let creds = match load_credentials(&dir) {
+        Ok(Some(creds)) => creds,
+        Ok(None) => {
+            eprintln!(
+                "未配对 · 先运行 ridge pair{} 绑定本机设备",
+                if desktop { " --desktop" } else { "" }
+            );
+            return 2;
+        }
+        Err(err) => {
+            eprintln!("凭据文件异常：{err}");
+            return 1;
+        }
+    };
+    println!("host 上线中：{}", account_status_line(Some(&creds)));
+    let _ = std::io::stdout().flush();
+    let registry = std::sync::Arc::new(ridge_kernel::pty::PtyRegistry::new());
+    let factory_registry = registry.clone();
+    let identity = format!("{}-controller", creds.username);
+    let config = CloudConfig::from_env();
+    ridge_kernel::signaling::run_host_rtc(
+        &creds,
+        &config,
+        Box::new(move |cid: &str| {
+            factory_registry
+                .spawn_or_reattach(&identity, cid, &ridge_kernel::pty::default_shell_command())
+                .map(|(bridge, _reattached)| bridge)
+        }),
+        |state| {
+            println!("{}", ridge_kernel::signaling::signal_status_line(state));
+            let _ = std::io::stdout().flush();
+        },
+        |note| {
+            println!("{note}");
+            let _ = std::io::stdout().flush();
+        },
+    );
+    0
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let code = match parse_args(&args) {
@@ -261,6 +390,8 @@ fn main() {
         Ok(Command::Status) => cmd_status(),
         Ok(Command::Devices) => cmd_devices(),
         Ok(Command::Remote { device }) => cmd_remote(&device),
+        Ok(Command::Pair { desktop }) => cmd_pair(desktop),
+        Ok(Command::Host { desktop }) => cmd_host(desktop),
         Err(reason) => {
             eprintln!("{reason}\n");
             print_help();
@@ -305,5 +436,19 @@ mod tests {
         assert!(parse_args(&args(&["bogus"])).is_err());
         assert!(parse_args(&args(&["login", "--bogus"])).is_err());
         assert!(parse_args(&args(&["login", "--email"])).is_err());
+    }
+
+    #[test]
+    fn host_args_parse() {
+        assert_eq!(parse_args(&args(&["host"])), Ok(Command::Host { desktop: false }));
+        assert_eq!(parse_args(&args(&["host", "--desktop"])), Ok(Command::Host { desktop: true }));
+        assert!(parse_args(&args(&["host", "--bogus"])).is_err());
+    }
+
+    #[test]
+    fn pair_args_parse() {
+        assert_eq!(parse_args(&args(&["pair"])), Ok(Command::Pair { desktop: false }));
+        assert_eq!(parse_args(&args(&["pair", "--desktop"])), Ok(Command::Pair { desktop: true }));
+        assert!(parse_args(&args(&["pair", "--bogus"])).is_err());
     }
 }
