@@ -29,6 +29,12 @@ code_targets:
   - crates/ridge-kernel/src/lan.rs
   - crates/ridge-kernel/src/remote_view.rs
   - crates/ridge-kernel/src/wss.rs
+  - apps/ridge-web-controller/Cargo.toml
+  - apps/ridge-web-controller/src/lib.rs
+  - apps/ridge-web-controller/src/ui.rs
+  - apps/ridge-web-controller/src/terminal.rs
+  - apps/ridge-web-controller/src/net.rs
+  - Cargo.toml
 test_targets:
   - crates/ridge-kernel/src/cloud.rs
   - crates/ridge-kernel/src/signaling.rs
@@ -44,6 +50,9 @@ test_targets:
   - crates/ridge-kernel/src/lan.rs
   - crates/ridge-kernel/src/remote_view.rs
   - crates/ridge-kernel/src/wss.rs
+  - apps/ridge-web-controller/src/lib.rs
+  - apps/ridge-web-controller/src/terminal.rs
+  - apps/ridge-web-controller/src/net.rs
 ---
 
 # M01 remote slide-over
