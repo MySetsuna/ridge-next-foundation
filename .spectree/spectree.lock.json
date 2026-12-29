@@ -1,12 +1,12 @@
 {
   "version": 1,
-  "changeId": "CHG-076",
-  "specHash": "daf1baa59f1037264abe04f2a64eb215c913c0925b9fa0430d2ed144ee81390c",
+  "changeId": "CHG-077",
+  "specHash": "e8f34943a1415ba4edf2e97fbf60f37b7a9f0194046a3a5039f0eb2dec8d65fd",
   "units": [
     {
       "id": "L2-SHELL-005",
       "level": "L2",
-      "nodeHash": "43d534303924e5c44e815ca75ee59b13e43961a61a7f762e0f9b77d8c076dca1",
+      "nodeHash": "8ea97c89a69107f678d3217a2901c36fe322f7783c9d676853dc36ddf7ded275",
       "codeTargets": [
         "apps/ridge-desktop/src/main.rs",
         "apps/ridge-desktop/src/remote.rs",
@@ -29,7 +29,8 @@
         "Cargo.lock",
         "crates/ridge-kernel/src/share.rs",
         "crates/ridge-kernel/src/lan.rs",
-        "crates/ridge-kernel/src/remote_view.rs"
+        "crates/ridge-kernel/src/remote_view.rs",
+        "crates/ridge-kernel/src/wss.rs"
       ],
       "testTargets": [
         "crates/ridge-kernel/src/cloud.rs",
@@ -44,7 +45,8 @@
         "apps/ridge-cli/src/main.rs",
         "crates/ridge-kernel/src/share.rs",
         "crates/ridge-kernel/src/lan.rs",
-        "crates/ridge-kernel/src/remote_view.rs"
+        "crates/ridge-kernel/src/remote_view.rs",
+        "crates/ridge-kernel/src/wss.rs"
       ],
       "status": "LOCKED"
     }
@@ -71,6 +73,7 @@
     "crates/ridge-kernel/src/session.rs",
     "crates/ridge-kernel/src/share.rs",
     "crates/ridge-kernel/src/signaling.rs",
+    "crates/ridge-kernel/src/wss.rs",
     "docs/roadmap/01-product-shell.md"
   ],
   "testCommand": [
@@ -84,7 +87,7 @@
     ".gitignore": "1dc8f179bf149003a71c8ca4c71119df2b80235f6a245b9975e6c19152b5eda2",
     "AGENTS.md": "704e3cbbd432b56fb4ddd208fbd887a5729cd34ee856c38624a0f1457020f292",
     "apps/ridge-cli/Cargo.toml": "486c8f3e2b309b091e4838fd12ce92300a8432f33837a041632a217e8ad80641",
-    "apps/ridge-cli/src/main.rs": "95aed9ba0877e8639213a0666107d4d4f4cb2f630e60dc99c9d36f2cf119d437",
+    "apps/ridge-cli/src/main.rs": "347acc29c04bef796622c27f5aaf4dec2119ad01bb3acbc5d036ff8fceb5eac8",
     "apps/ridge-compat-probe/Cargo.toml": "37993cad36ebe0d7f8b535ab5f87d92723904b42c7f24eda23fe0260681f4af3",
     "apps/ridge-compat-probe/src/main.rs": "bb350d9500067fa4a77a2435cbe72790f20dbf6c08cc8bfedb7a5618793e8900",
     "apps/ridge-desktop/Cargo.toml": "fd5c80d0e456d1b3e467cb4a454880e9131016a6d9f93dd4e1a5a643b2428094",
@@ -181,6 +184,7 @@
     "changes/CHG-074.md": "258d3c4029ca08830d57e6ea8674fe71d9dd81493093be87609c79c7151d4fc4",
     "changes/CHG-075.md": "3c9112221824cc14918bdfc0833bd7a67ab09de156095e8738ec91487eccfddd",
     "changes/CHG-076.md": "83346f74f8e4c7e189bdcc335757717ba69a9bb544043c166d97ae3ee1e58cf7",
+    "changes/CHG-077.md": "43918a13dc2fd5a62a56f5fb4fb518b9a2172b116faf4c309497e85b77eddccb",
     "crates/ridge-core/Cargo.toml": "d59864971469015b41baa35df7fa1e5dfe3cdc33cc8ae84a63c4d2c04ea3c5e6",
     "crates/ridge-core/src/commune.rs": "30ffabaab971f8ac3206d2bb7d3ce1666c01d7ff352968f34c23a4c567728d48",
     "crates/ridge-core/src/events.rs": "59ef80d9276504e1e659a89687aabfb1b6823f4af031fb04747bca2e35d0a195",
@@ -192,17 +196,18 @@
     "crates/ridge-kernel/Cargo.toml": "6a486d2c7068d26722ce07dee158c08b8f2b2ed47fc2312b79900ff38a5034b3",
     "crates/ridge-kernel/src/bridge.rs": "faf40a5bf50a6ad0ba745f0e5c199676d191eafd2a62b741cab1a76a4a7a0df5",
     "crates/ridge-kernel/src/cloud.rs": "5bca807abf662f077ffb025c431b4b216b0728e743653bfd4589f0f2fbb78e71",
-    "crates/ridge-kernel/src/controller.rs": "5f3245bcf4c25f7fcf7aa371deca772f700f5921349af7ec099d5677ec10d70b",
+    "crates/ridge-kernel/src/controller.rs": "28eb0b34507cc1a228f1cdbca77dab060d625dcc83a8fc1484be3752f77e9bf0",
     "crates/ridge-kernel/src/discovery.rs": "f344cf8bdabf1ea8f10ba59664c38ad4bbc655abde44db3dd68c0e14fc241378",
     "crates/ridge-kernel/src/e2ee.rs": "0da713c5f8365661c8e147e47b6a2a69d9c0a7b23c78bfff9d64cc97495859a9",
     "crates/ridge-kernel/src/lan.rs": "c97297e1a1906485c0afd5ced990d9c8f2451481f027d0c6744d31c564606196",
-    "crates/ridge-kernel/src/lib.rs": "eda9e9f8dc40bfffbada0b7c5145871eafee67e32c23373bddf2109e9457e0ad",
+    "crates/ridge-kernel/src/lib.rs": "2963d2fda1d3d431ae901aeede09d476a86d2e89de28e1c740abaca2a7983a99",
     "crates/ridge-kernel/src/pty.rs": "5e69f6ba6704296aeb883fbce370fafc65cc71708409bbb1389d7412477ab8c8",
     "crates/ridge-kernel/src/remote_view.rs": "65af11f883e6695ddcd70747954a49493b4896832b2af3a1819e1fe38627072e",
-    "crates/ridge-kernel/src/rtc.rs": "0cebb37a4a355548a1250ba0453e299d58113b0b668c79a9ebb18ee20cdb8a28",
+    "crates/ridge-kernel/src/rtc.rs": "216c33f88665c44ba0e34eea0c5a034c5e8184382b46df7b01c3332b6d7a94e7",
     "crates/ridge-kernel/src/session.rs": "27db0490dce1d59f091e9a3a6fa7d926bcbc8f8249add58b195173af14fe0b76",
     "crates/ridge-kernel/src/share.rs": "b9055e25c597b3ed47d9dda9cb124a0f8f6eb70a7ba8568fbb0387bd6aeb9238",
-    "crates/ridge-kernel/src/signaling.rs": "1e5063a766aa217c163d42b7b922b89e5b6b66078ad828dc4e1002c8a1c9bfa0",
+    "crates/ridge-kernel/src/signaling.rs": "add18e19ba9e96462d72b1a6b89723e8022c0dfbb3c01d9cc91373dcca780203",
+    "crates/ridge-kernel/src/wss.rs": "5d941d1dd3067eca0637af748253665cff345bfba967e6940983be6e9ade9901",
     "crates/ridge-terminal-model/Cargo.toml": "6b994c49a80ddd3b8e174f3f27d11c0dddfa2451cd6a10c11998e7e839517d0d",
     "crates/ridge-terminal-model/src/lib.rs": "85a6e48e371cc85c0852cbf6b84d7d9393b21113776046119f60d3b7f639365c",
     "crates/ridge-ui/Cargo.toml": "730a94273ea3a8949f6e804e7ad439affdfc029204b60c5da47e9a33adc8457e",
@@ -261,7 +266,7 @@
     "specs/l2-shell-002.md": "795cd1eac70ceea878352305a12b679f76249cc0fc5fb87509fca79155a54710",
     "specs/l2-shell-003.md": "533e2bd6927440e664e56538ad6a2f22915e4c9f16aaf1b527a12cd562f7109d",
     "specs/l2-shell-004.md": "9e4470a62fd9e20c3c3fb43a22540f99f2cb8598d78e45dd49519db52c14baa8",
-    "specs/l2-shell-005.md": "0eccdcf42e9afb9c6d206a8a562a78b86ca28f289839c44601e1eeee71169044",
+    "specs/l2-shell-005.md": "484526a3504eb4d82ada5365f63559afd08c7b910a0bd9c29575f188f9777b68",
     "specs/l2-shell-006.md": "908a961edf9f7ab45f41f58a83db41cef614fb7dd14c39ce7b6e4c14a6457026",
     "specs/l2-shell-007.md": "6b057713ed51ff44852517a92ba18cf1131f6a047f09ab98bb4cadfc1bed7aef",
     "specs/l2-shell-008.md": "f073f94aafcb16ac1c3f131bdd491428893af75fdae002b187949d2e66d750c7",
@@ -273,6 +278,6 @@
     "specs/project.md": "f3552fd03e092f4e41c2c7c89cd1b9daf79468283df043a51ea06123eed022f5",
     "stc.cmd": "cd657bf5232cfffae64fc3764c9d4fbbec0eadfe1bf7bc6e246050f3473519d3"
   },
-  "buildId": "BUILD-5a3c9da3cfdc",
-  "manifestHash": "5a3c9da3cfdca400421c9018dec61e89839c4d9fa05bf6aed018c16dcf879d91"
+  "buildId": "BUILD-41c6a21719f3",
+  "manifestHash": "41c6a21719f39a74945e7b3a337484b65ba0c16e2a5232ad30563c4a23590abd"
 }

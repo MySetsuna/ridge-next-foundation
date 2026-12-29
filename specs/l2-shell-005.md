@@ -28,6 +28,7 @@ code_targets:
   - crates/ridge-kernel/src/share.rs
   - crates/ridge-kernel/src/lan.rs
   - crates/ridge-kernel/src/remote_view.rs
+  - crates/ridge-kernel/src/wss.rs
 test_targets:
   - crates/ridge-kernel/src/cloud.rs
   - crates/ridge-kernel/src/signaling.rs
@@ -42,6 +43,7 @@ test_targets:
   - crates/ridge-kernel/src/share.rs
   - crates/ridge-kernel/src/lan.rs
   - crates/ridge-kernel/src/remote_view.rs
+  - crates/ridge-kernel/src/wss.rs
 ---
 
 # M01 remote slide-over
