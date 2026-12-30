@@ -1,5 +1,4 @@
-//! M2 zgx-dom mount + M5 DOM terminal view. Narrow (<640px) shell:
-//! single column, status first, terminal fills remaining height.
+//! M2 zgx-dom mount + M5 DOM terminal. M3: real E2EE echo.
 #![cfg(target_arch = "wasm32")]
 
 use std::cell::RefCell;
@@ -10,7 +9,7 @@ use zgx::reactive::Runtime;
 use zgx::scene::Color;
 use zgx::style::Styled;
 
-use crate::net::browser::connect;
+use crate::net::browser::{connect, Connection};
 use crate::terminal::TerminalBuffer;
 
 fn host_and_token() -> (String, String) {
@@ -33,18 +32,17 @@ fn host_and_token() -> (String, String) {
 #[wasm_bindgen(start)]
 pub fn start() {
     let runtime = Runtime::new();
-    let status = runtime.signal("Idle · DOM terminal (no GPU needed)".to_string());
+    let status = runtime.signal("Idle · DOM terminal".to_string());
     let term = runtime.signal(
-        "Ridge Next web controller\nDOM/canvas terminal ready. Connect sends relay-open over WSS.\n"
-            .to_string(),
-    );
+        "Ridge Next web controller\nConnect, then Echo sends real E2EE input.\n".to_string());
     let buffer = Rc::new(RefCell::new(TerminalBuffer::default()));
     buffer.borrow_mut().push_str(&term.get());
+    let conn: Rc<RefCell<Option<Connection>>> = Rc::new(RefCell::new(None));
 
-    let (status_c, term_c, buffer_c) = (status.clone(), term.clone(), buffer.clone());
+    let (status_c, term_c, buffer_c, conn_c) =
+        (status.clone(), term.clone(), buffer.clone(), conn.clone());
     let connect_btn = button()
-        .id("connect")
-        .px(12.).py(8.).rounded(6.)
+        .id("connect").px(12.).py(8.).rounded(6.)
         .bg(Color(40, 90, 160, 255))
         .child(text("Connect (WSS relay)"))
         .on_click(move || {
@@ -53,48 +51,48 @@ pub fn start() {
             let (t1, b1) = (term_c.clone(), buffer_c.clone());
             match connect(&host, &token,
                 move |msg| { s1.set(msg); },
-                move |frame| {
-                    let kind = crate::net::frame_kind(&frame);
-                    b1.borrow_mut().push_str(&format!("[{kind}] {frame}\n"));
+                move |plain| {
+                    b1.borrow_mut().push_str(&String::from_utf8_lossy(&plain));
                     t1.set(b1.borrow().text().to_string());
                 }) {
-                Ok(conn) => {
+                Ok(c) => {
                     s2.set(format!("Connecting wss://{host}/ws ..."));
-                    std::mem::forget(conn);
+                    *conn_c.borrow_mut() = Some(c);
                 }
-                Err(_) => { s2.set("Connect failed: WebSocket constructor error".into()); }
+                Err(_) => { s2.set("Connect failed".into()); }
             }
         });
 
-    let (term_e, buffer_e) = (term.clone(), buffer.clone());
+    let (term_e, buffer_e, conn_e, status_e) =
+        (term.clone(), buffer.clone(), conn.clone(), status.clone());
     let echo_btn = button()
-        .id("echo")
-        .px(12.).py(8.).rounded(6.)
+        .id("echo").px(12.).py(8.).rounded(6.)
         .bg(Color(50, 110, 70, 255))
-        .child(text("Echo test (offline UI)"))
+        .child(text("Echo test (E2EE)"))
         .on_click(move || {
-            buffer_e.borrow_mut()
-                .push_str("$ echo RIDGE_REMOTE_OK\nRIDGE_REMOTE_OK\n");
-            term_e.set(buffer_e.borrow().text().to_string());
+            match &*conn_e.borrow() {
+                Some(c) if c.is_connected() => {
+                    buffer_e.borrow_mut().push_str("$ echo RIDGE_E2EE_OK\n");
+                    term_e.set(buffer_e.borrow().text().to_string());
+                    c.send_input(b"echo RIDGE_E2EE_OK\r");
+                }
+                _ => { status_e.set("Echo needs E2EE established first".into()); }
+            }
         });
 
     let width = web_sys::window()
         .and_then(|w| w.inner_width().ok())
-        .and_then(|v| v.as_f64())
-        .unwrap_or(1280.0) as u32;
+        .and_then(|v| v.as_f64()).unwrap_or(1280.0) as u32;
     let layout = match crate::layout_for_width(width) {
         crate::Layout::Narrow => "narrow",
         crate::Layout::Wide => "wide",
     };
-
-    let view = column()
-        .p(12.).gap(10.)
+    let view = column().p(12.).gap(10.)
         .child(text("Ridge Next · web controller").id("title"))
         .child(text_signal(move || status.get()).id("status"))
         .child(text(format!("layout: {layout} ({width}px) · render: DOM")))
         .child(row().gap(8.).children([connect_btn, echo_btn]))
         .child(text_signal(move || term.get()).id("terminal").grow());
-
     let mounted = zgx_dom::mount_in_body(&runtime, view);
     zgx_dom::flush();
     std::mem::forget((runtime, mounted));

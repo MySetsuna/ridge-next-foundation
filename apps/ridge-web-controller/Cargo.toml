@@ -10,6 +10,9 @@ description = "Ridge Next browser controller (CHG-078). zgx-dom UI, WSS relay, D
 crate-type = ["rlib", "cdylib"]
 
 [dependencies]
+ridge-kernel = { path = "../../crates/ridge-kernel" }
+serde_json.workspace = true
+base64 = "0.22"
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 zgx = { path = "../../../zgx/crates/zgx", default-features = false, features = ["dom"] }

@@ -5,40 +5,36 @@ edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 
+# M3 (CHG-078): wasm subset = e2ee only. Heavy native transports are
+# gated to non-wasm so the browser controller reuses the exact E2EE
+# wire code instead of duplicating it.
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true
-ureq = { version = "3", default-features = false, features = ["rustls"] }
-tungstenite = { version = "0.24", default-features = false, features = ["rustls-tls-webpki-roots", "handshake"] }
-# E2EE (ridge-cloud protocol §7.2 library selection, byte-identical params)
 x25519-dalek = { version = "2", features = ["static_secrets"] }
 hkdf = "0.12"
 sha2 = "0.10"
 chacha20poly1305 = "0.10"
 ed25519-dalek = { version = "2", default-features = false }
 base64 = "0.22"
-getrandom = "0.3"
-# Real PTY for remote controllers (ConPTY on Windows); kernel-owned so the
-# desktop and future CLI share one session lifecycle (CHG-068).
-portable-pty = "0.9"
-# WebRTC host: str0m is sans-IO (no threads/async), fitting the kernel's
-# blocking-thread model like ureq/tungstenite; the `webrtc` crate would pull
-# tokio + a large async stack into the kernel for both entries.
+getrandom = { version = "0.3", features = ["wasm_js"] }
 
-# DTLS crypto backend per platform: Windows Crypto on Windows (no OpenSSL
-# build), OpenSSL elsewhere. str0m panics at runtime if the selected
-# provider's feature is off, so rtc.rs selects to match.
-# LAN route (CHG-071): mDNS discovery, pinned-fingerprint TLS, TOTP.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+ureq = { version = "3", default-features = false, features = ["rustls"] }
+tungstenite = { version = "0.24", default-features = false, features = ["rustls-tls-webpki-roots", "handshake"] }
+portable-pty = "0.9"
 mdns-sd = "0.13"
 rustls = { version = "0.23", default-features = false, features = ["ring", "tls12"] }
 rcgen = "0.13"
 hmac = "0.12"
 sha1 = "0.10"
-# TURN long-term credential key MD5(user:realm:pass) (CHG-076).
 md-5 = "0.10"
 
-[target.'cfg(windows)'.dependencies]
+[target.'cfg(all(windows, not(target_arch = "wasm32")))'.dependencies]
 str0m = { version = "0.7", default-features = false, features = ["wincrypto"] }
 
-[target.'cfg(not(windows))'.dependencies]
+[target.'cfg(all(not(windows), not(target_arch = "wasm32")))'.dependencies]
 str0m = { version = "0.7", default-features = false, features = ["openssl"] }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+getrandom-js = { package = "getrandom", version = "0.2", features = ["js"] }
