@@ -1,7 +1,11 @@
-﻿//! CHG-078 M1 skeleton: sans-IO controller core.
-//! UI owns no PTY/byte-order/connection state; browser adapters only
-//! transport bytes and inject time/events. Protocol/E2EE stays in
-//! ridge-kernel (M3 wasm subset), never duplicated here.
+pub mod net;
+pub mod terminal;
+#[cfg(target_arch = "wasm32")]
+pub mod ui;
+// CHG-078 M1 skeleton: sans-IO controller core.
+// UI owns no PTY/byte-order/connection state; browser adapters only
+// transport bytes and inject time/events. Protocol/E2EE stays in
+// ridge-kernel (M3 wasm subset), never duplicated here.
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Layout { Narrow, Wide }

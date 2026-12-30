@@ -1,12 +1,19 @@
-﻿[package]
+[package]
 name = "ridge-web-controller"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
-description = "Ridge Next browser controller skeleton (CHG-078 M1). Sans-IO core; zgx-dom UI in M2."
+description = "Ridge Next browser controller (CHG-078). zgx-dom UI, WSS relay, DOM terminal."
 
 [lib]
 crate-type = ["rlib", "cdylib"]
 
 [dependencies]
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+zgx = { path = "../../../zgx/crates/zgx", default-features = false, features = ["dom"] }
+zgx-dom = { path = "../../../zgx/crates/zgx-dom" }
+wasm-bindgen = "=0.2.127"
+js-sys = "0.3.104"
+web-sys = { version = "0.3.104", features = ["Window", "Document", "Location", "WebSocket", "MessageEvent", "Event", "CloseEvent", "ErrorEvent", "Storage", "BinaryType"] }

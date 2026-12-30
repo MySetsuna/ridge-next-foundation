@@ -1,11 +1,14 @@
-﻿<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Ridge Web Controller</title>
+<title>Ridge Next Web Controller</title>
 <style>body{margin:0;font-family:system-ui;background:#0b1220;color:#e6edf3}
-main{max-width:960px;margin:0 auto;padding:16px}
-#term{background:#000;border-radius:8px;min-height:50vh;padding:12px;white-space:pre-wrap;word-break:break-all}
-@media(max-width:639px){main{padding:8px}#term{min-height:70vh;border-radius:0}}
-</style></head><body><main>
-<h1>Ridge</h1><p id="status">未连接 · M1 骨架（zgx-dom M2 接入）</p>
-<div id="term" aria-label="terminal">终端 DOM/canvas 渲染占位，无 GPU 不黑屏。</div>
-</main></body></html>
+#terminal{white-space:pre-wrap;word-break:break-all;font-family:ui-monospace,monospace}
+@media(max-width:639px){body{font-size:15px}}</style>
+</head><body>
+<noscript>Ridge web controller needs JavaScript + WebAssembly.</noscript>
+<script type="module">
+import init from "./pkg/ridge_web_controller.js";
+init("./pkg/ridge_web_controller_bg.wasm");
+</script>
+</body></html>
