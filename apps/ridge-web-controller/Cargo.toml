@@ -1,0 +1,12 @@
+﻿[package]
+name = "ridge-web-controller"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Ridge Next browser controller skeleton (CHG-078 M1). Sans-IO core; zgx-dom UI in M2."
+
+[lib]
+crate-type = ["rlib", "cdylib"]
+
+[dependencies]

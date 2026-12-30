@@ -1,10 +1,11 @@
-[workspace]
+﻿[workspace]
 resolver = "2"
 members = [
     "apps/ridge-desktop",
     "apps/ridge-cli",
     "apps/ridge-compat-probe",
     "apps/ridge-terminal-spike",
+    "apps/ridge-web-controller",
     "crates/ridge-core",
     "crates/ridge-kernel",
     "crates/ridge-terminal-model",
