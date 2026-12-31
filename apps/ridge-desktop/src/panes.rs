@@ -269,11 +269,16 @@ pub fn label_for(tab: &UiTab) -> String {
 
 fn selected_bg(selected: Signal<String>, id: String) -> impl Fn() -> Styles {
     move || {
-        if selected.get() == id {
-            Styles::new().bg(rgba(tok_rgb_alpha(tok::state::SELECTED)))
-        } else {
-            Styles::new().bg(rgba(0x00000000))
-        }
+        let active = selected.get() == id;
+        let (shrink, min_w) = tab_shrink(active);
+        Styles::new()
+            .bg(if active {
+                rgba(tok_rgb_alpha(tok::state::SELECTED))
+            } else {
+                rgba(0x00000000)
+            })
+            .flex_shrink(shrink)
+            .min_w(min_w)
     }
 }
 
@@ -505,7 +510,14 @@ pub fn ridge_scroll(offset: Signal<f32>) -> View {
 /// Horizontal twin of `ridge_scroll`: content wider than its pane scrolls
 /// sideways with the same global scrollbar instead of being clipped.
 pub fn ridge_scroll_x(offset: Signal<f32>) -> View {
-    scroll_x(offset).scrollbar_style(scrollbar_style())
+    // wheel_across: scroll_x 只吃横向 delta，普通滚轮横滚必须带它（zgx 指南 §3）。
+    scroll_x(offset).wheel_across().scrollbar_style(scrollbar_style())
+}
+
+/// Tab 挤压规则：当前 tab 不收缩、保底 140 宽完整可见；其余 tab 可缩到
+/// 只剩图标加几个字（标题省略），保证当前 tab 永远不被挤出条外。
+pub fn tab_shrink(selected: bool) -> (f32, f32) {
+    if selected { (0., 140.) } else { (1., 40.) }
 }
 
 /// Wrap content in a vertical scroll viewport that owns its offset:
@@ -780,7 +792,10 @@ pub fn tab_strip(
                 .flex_nowrap()
                 .overflow_hidden()
                 .min_w(0.)
-                .flex_shrink(1.)
+                .grow()
+                .flex_basis(0.)
+                // keyed 默认是盒子，子 tab 不算 row 的直接子项、挤压时
+                // 会在盒内换行堆叠；display_contents 让 tab 直接进 row 布局。
                 .child(keyed(
                     move || key_tabs.get().iter().map(|t| t.id.clone()).collect::<Vec<_>>(),
                     move |id: String, _cx: &mut Context| {
@@ -886,7 +901,7 @@ pub fn tab_strip(
                                 .id(format!("tab-{id}"))
                                 .h(24.)
                                 .flex_shrink(1.)
-                                .min_w(56.)
+                                .min_w(0.)
                                 .max_w(220.)
                                 .overflow_hidden()
                                 .flex_nowrap()
@@ -913,10 +928,12 @@ pub fn tab_strip(
                                             row()
                                                 .gap(tok::space::S3 as f32)
                                                 .items_center()
+                                                .min_w(0.)
                                                 .child(crate::ui::icon(icon_path, 13.0, color))
                                                 .child(
                                                     text(label.clone())
                                                         .truncate()
+                                                        .min_w(0.)
                                                         .text_size(tok::font::UI_SIZE_XS as f32)
                                                         .text_color(rgb(color)),
                                                 )
@@ -996,7 +1013,7 @@ pub fn tab_strip(
                             select_key,
                         )
                     },
-                )),
+                ).display_contents()),
         );
     let new_tabs = new_tab_tabs;
     let new_selected = new_tab_selected;
@@ -1337,6 +1354,13 @@ mod tests {
         assert_eq!(ansi, expected, "the 16 ANSI entries mirror terminal.ansi.*");
         let selection = colors.selection_background.expect("selection background token");
         assert_eq!(selection.3, 89, "selection alpha comes from the rgba token (0.35)");
+    }
+
+    #[test]
+    fn current_tab_never_shrinks_away() {
+        // 当前 tab 不收缩、保底宽；其余可缩到图标加几个字（标题省略）。
+        assert_eq!(tab_shrink(true), (0., 140.));
+        assert_eq!(tab_shrink(false), (1., 40.));
     }
 
     #[test]

@@ -9,7 +9,11 @@ use std::rc::Rc;
 
 use ridge_core::workspace::WorkspaceEntry;
 use ridge_ui::tokens as tok;
-use zgx::{compose::prelude::*, reactive::Signal, scene::Rect};
+use zgx::{
+    compose::{Placement, PlacementEdge, PlacementSide, prelude::*},
+    reactive::Signal,
+    scene::Rect,
+};
 
 use crate::panes::{
     MenuActionFn, active_wash, focus_control, focus_ring, hover_wash, menu_action_item, tok_rgb,
@@ -274,7 +278,13 @@ pub fn avatar_menu(
             };
             let signout_label = if account.logged_in { "退出登录" } else { "未登录" };
             let on_signout = on_signout.clone();
+            // 头像在右上角：菜单右对齐展开，否则会被窗口右边缘裁掉。
             menu("账号", open.clone(), anchor)
+                .placement(Placement {
+                    side: PlacementSide::Bottom,
+                    align: PlacementEdge::End,
+                    offset: 4.,
+                })
                 .child(
                     div().px(tok::space::S4 as f32).py(tok::space::S3 as f32).child(
                         text(account.label.clone())

@@ -7,10 +7,12 @@
 //! `ridge-core::layout` (load on start per §3.6, save on close).
 
 mod chrome;
+mod components;
 mod conpty;
 mod panels;
 mod panes;
 mod remote;
+mod showcase;
 mod splash;
 #[allow(dead_code)] // shared UI kit: some icons arrive with later screens
 mod ui;
@@ -2106,36 +2108,11 @@ fn build(cx: &mut zgx_desktop::WindowContext) {
                             .min_w(0.)
                             .min_h(0.)
                             .child(editor.w_full().h_full())
-                            .child(
-                                column()
-                                    .absolute()
-                                    .top(8.)
-                                    .left(8.)
-                                    .bottom(8.)
-                                    .overflow_hidden()
-                                    .rounded(tok::radius::LG as f32)
-                                    .bg(rgba(crate::panes::tok_rgba(tok::color::BG_PANEL, 0.97)))
-                                    .backdrop_blur(tok::material::BLUR_MD_PX as f32)
-                                    .border(1.)
-                                    .border_color(rgb(crate::panes::tok_rgb(
-                                        tok::color::BORDER_DEFAULT,
-                                    )))
-                                    .shadow(BoxShadow {
-                                        color: Color(0, 0, 0, 128),
-                                        offset: Transform { x: 0., y: 16. },
-                                        blur_radius: 24.,
-                                        spread: 0.,
-                                    })
-                                    .reactive_style(move || {
-                                        let window_w = window_bounds.get().size.0 as f32;
-                                        let width = panel_width
-                                            .get()
-                                            .clamp(220., 360.)
-                                            .min((window_w - 16.).max(160.));
-                                        Styles::new().w(width)
-                                    })
-                                    .child(panel.grow().min_h(0.).w_full()),
-                            )
+                            .child(crate::components::floating_panel(
+                                panel,
+                                panel_width,
+                                window_bounds,
+                            ))
                     }
                 }
             }
@@ -2812,7 +2789,7 @@ fn command_palette(
 /// §1), overlayed by a user theme's `colors` when one is given (CHG-038), and
 /// make it current. zgx's built-in controls render from these tokens, so the
 /// palette, menus and fields follow the same palette as the app's own views.
-fn register_ridge_theme(
+pub(crate) fn register_ridge_theme(
     themes: &zgx::theme::Themes,
     id: &str,
     entry: Option<&ThemeEntry>,
@@ -2885,7 +2862,37 @@ fn register_ridge_theme(
     }
 }
 
+/// 组件展厅入口：`--showcase` / `--showcase=avatar-open`（后者初始展开
+/// 头像菜单，供截图检查）。不读真实账号、不写文件。
+fn showcase_mode() -> Option<bool> {
+    std::env::args().skip(1).find_map(|arg| match arg.as_str() {
+        "--showcase" => Some(false),
+        "--showcase=avatar-open" => Some(true),
+        _ => None,
+    })
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    if let Some(avatar_open) = showcase_mode() {
+        Application::new()
+            .window(WindowOptions {
+                title: "Ridge Next Showcase".into(),
+                width: 1180.,
+                height: 860.,
+                decorations: cfg!(target_os = "macos"),
+                titlebar: Titlebar::Inset,
+                caption_height: Some(tok::chrome::HEADER_HEIGHT as f64),
+                transparent: true,
+                ..Default::default()
+            })
+            .run(move |cx| {
+                let themes = zgx::theme::Themes::of(&cx.ui.runtime);
+                register_ridge_theme(&themes, "ridge-dark", None, None);
+                let bounds = cx.window_info.bounds.clone();
+                cx.render(crate::showcase::showcase_view(bounds, avatar_open));
+            })?;
+        return Ok(());
+    }
     // Windows 10 needs Windows Terminal's ConPTY pair for mouse reporting;
     // dev builds provision it once into the cache and place it beside the
     // binary (CHG-047). Windows 11 and already-provisioned hosts do nothing.

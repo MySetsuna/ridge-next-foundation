@@ -381,8 +381,6 @@ pub fn settings_view(
                 store.set(format!("{}", num.get().round() as i64));
             }));
         }
-        let settings_y = cx.state(0f32);
-        let settings_x = cx.state(0f32);
         let nav = column()
             .w(190.)
             .shrink_0()
@@ -449,15 +447,13 @@ pub fn settings_view(
             .child(
                 // Content taller/wider than the pane scrolls (vertical and
                 // horizontal) instead of clipping at the pane edge.
-                crate::panes::ridge_scroll(settings_y).grow().w_full().min_h(0.).child(
-                    crate::panes::ridge_scroll_x(settings_x).w_full().child(
-                        row()
-                            .min_w(660.)
-                            .w_full()
-                            .gap(tok::space::S6 as f32)
-                            .child(nav)
-                            .child(content.grow().min_w(0.)),
-                    ),
+                crate::components::scroll_both(
+                    row()
+                        .min_w(660.)
+                        .w_full()
+                        .gap(tok::space::S6 as f32)
+                        .child(nav)
+                        .child(content.grow().min_w(0.)),
                 ),
             )
     })
