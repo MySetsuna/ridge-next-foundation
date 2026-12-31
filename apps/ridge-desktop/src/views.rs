@@ -157,7 +157,7 @@ pub fn files_view(
                     .text_color(rgb(fg(tok::color::FG_FAINT))),
             ),
         )
-        .child(crate::panes::ridge_scroll(offset).child(
+        .child(crate::panes::ridge_scroll(offset).grow().min_h(0.).w_full().child(
             column().w_full().gap(tok::space::S1 as f32).child(keyed(
                 move || {
                     let set = getter_expanded.get();
@@ -210,9 +210,17 @@ pub fn files_view(
                             .text_size(tok::font::UI_SIZE_XS as f32)
                             .text_color(rgb(fg(tok::color::FG_FAINT))),
                         )
-                        .child(text(name).text_size(tok::font::UI_SIZE_SM as f32).text_color(rgb(
-                            fg(if is_dir { tok::color::FG_DEFAULT } else { tok::color::FG_MUTED }),
-                        )))
+                        .child(
+                            text(name)
+                                .truncate()
+                                .min_w(0.)
+                                .text_size(tok::font::UI_SIZE_SM as f32)
+                                .text_color(rgb(fg(if is_dir {
+                                    tok::color::FG_DEFAULT
+                                } else {
+                                    tok::color::FG_MUTED
+                                }))),
+                        )
                         .hover(crate::panes::hover_wash)
                         .focusable(true)
                         .focus(crate::panes::focus_ring)
@@ -373,8 +381,11 @@ pub fn settings_view(
                 store.set(format!("{}", num.get().round() as i64));
             }));
         }
+        let settings_y = cx.state(0f32);
+        let settings_x = cx.state(0f32);
         let nav = column()
             .w(190.)
+            .shrink_0()
             .gap(tok::space::S2 as f32)
             .child(settings_nav_item("终端", SECTION_TERMINAL, section.clone()))
             .child(settings_nav_item("主题", SECTION_THEME, section.clone()));
@@ -435,7 +446,20 @@ pub fn settings_view(
                     .text_size(tok::font::UI_SIZE_XS as f32)
                     .text_color(rgb(fg(tok::color::FG_MUTED))),
             )
-            .child(row().w_full().gap(tok::space::S6 as f32).child(nav).child(content.grow()))
+            .child(
+                // Content taller/wider than the pane scrolls (vertical and
+                // horizontal) instead of clipping at the pane edge.
+                crate::panes::ridge_scroll(settings_y).grow().w_full().min_h(0.).child(
+                    crate::panes::ridge_scroll_x(settings_x).w_full().child(
+                        row()
+                            .min_w(660.)
+                            .w_full()
+                            .gap(tok::space::S6 as f32)
+                            .child(nav)
+                            .child(content.grow().min_w(0.)),
+                    ),
+                ),
+            )
     })
 }
 
@@ -511,6 +535,9 @@ fn range_row(
             text(name)
                 .text_size(tok::font::UI_SIZE_SM as f32)
                 .text_color(rgb(fg(label_color)))
+                .truncate()
+                .min_w(0.)
+                .flex_shrink(1.)
                 .w(190.),
         )
         .child(control)
@@ -639,6 +666,9 @@ fn setting_row(name: &str, value: Signal<String>) -> View {
             text(name)
                 .text_size(tok::font::UI_SIZE_SM as f32)
                 .text_color(rgb(fg(tok::color::FG_DEFAULT)))
+                .truncate()
+                .min_w(0.)
+                .flex_shrink(1.)
                 .w(190.),
         )
         .child(text_input(name, value).h(tok::density::CONTROL_HEIGHT as f32).grow())

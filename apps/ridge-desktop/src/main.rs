@@ -51,6 +51,33 @@ use zgx_desktop::{Application, Titlebar, WindowOptions};
 
 /// `…/RidgeNext/layout.json` under APPDATA, temp as the fallback (§3.6
 /// restores structure only; the file is versioned JSON).
+
+/// Project the real kernel session onto the header avatar: username (or
+/// email) initial + plan when logged in; expired/missing/corrupt stay
+/// visibly not-logged-in (crab avatar) instead of a fabricated identity.
+fn account_from_session(status: &ridge_kernel::session::SessionStatus) -> chrome::AccountView {
+    use ridge_kernel::session::SessionStatus;
+    match status {
+        SessionStatus::EnvOverride => {
+            chrome::account_view(Some("Ridge"), None, true, "logged in (env)")
+        }
+        SessionStatus::Persisted(session) => chrome::account_view(
+            session.username.as_deref().or(Some(session.email.as_str())),
+            session.plan.as_deref(),
+            true,
+            "not logged in",
+        ),
+        SessionStatus::Expired(session) => chrome::account_view(
+            session.username.as_deref().or(Some(session.email.as_str())),
+            session.plan.as_deref(),
+            false,
+            "登录已过期",
+        ),
+        SessionStatus::Missing => chrome::account_view(None, None, false, "未登录"),
+        SessionStatus::Corrupt(_) => chrome::account_view(None, None, false, "登录凭据异常"),
+    }
+}
+
 fn layout_path() -> PathBuf {
     std::env::var_os("APPDATA")
         .map(PathBuf::from)
@@ -262,6 +289,40 @@ fn build(cx: &mut zgx_desktop::WindowContext) {
     let divider_v = ui.signal(clamp_pane_size(320., true, f32::INFINITY));
     let panel_width = ui.signal(tok::chrome::SIDEBAR_WIDTH_DEFAULT as f32);
 
+    // Window resize: re-clamp the split dividers to the new window size so
+    // a shrunken window never crushes the second pane (and its terminal
+    // grid) shut; the terminal then refits via zgx observe_size.
+    {
+        let bounds = window_bounds.clone();
+        let divider = divider.clone();
+        let divider_v = divider_v.clone();
+        cx.tasks.spawn(async move {
+            loop {
+                let size = bounds.with_untracked(|bounds| bounds.size);
+                let (width, height) = (size.0 as f32, size.1 as f32);
+                if width > 0. {
+                    let current = divider.with_untracked(|value| *value);
+                    let clamped = clamp_pane_size(current, false, width);
+                    if (clamped - current).abs() > 0.5 {
+                        divider.set(clamped);
+                    }
+                }
+                if height > 0. {
+                    let current = divider_v.with_untracked(|value| *value);
+                    let clamped = clamp_pane_size(
+                        current,
+                        true,
+                        (height - tok::chrome::HEADER_HEIGHT as f32).max(0.),
+                    );
+                    if (clamped - current).abs() > 0.5 {
+                        divider_v.set(clamped);
+                    }
+                }
+                zgx::timer::sleep(std::time::Duration::from_millis(250)).await;
+            }
+        });
+    }
+
     let commune_visible = ui.signal(loaded.commune_panel.visible);
     let commune_placed = ui.signal(loaded.commune_panel.placement.is_some());
     let communion_visible = ui.signal(loaded.communion_panel.visible);
@@ -350,6 +411,7 @@ fn build(cx: &mut zgx_desktop::WindowContext) {
     let (initial_session, initial_env_token) =
         ridge_kernel::session::resolve_session_from_env(&desktop_kernel_dir);
     let initial_login_line = initial_session.status_line();
+    let account = ui.signal(account_from_session(&initial_session));
     let shared_auth: SharedAuth = std::sync::Arc::new(std::sync::Mutex::new(
         initial_session
             .token(initial_env_token.as_deref())
@@ -403,6 +465,7 @@ fn build(cx: &mut zgx_desktop::WindowContext) {
             reduced_live.clone(),
             (crate::panes::TRANSITION_SLIDE_REMOTE_PX, 0.),
         ),
+        account: account.clone(),
         accept: ui.signal(false),
         address: ui.signal(String::new()),
         totp: ui.signal(String::new()),
@@ -458,6 +521,7 @@ fn build(cx: &mut zgx_desktop::WindowContext) {
             })
         },
         lan_status: ui.signal(ridge_kernel::lan::lan_status_line(false)),
+        lan_endpoint: ui.signal(String::new()),
     };
 
     // Gate sync (CHG-070/071): panel checkboxes -> kernel gate flag and
@@ -469,16 +533,25 @@ fn build(cx: &mut zgx_desktop::WindowContext) {
         let gate_public = remote_state.gate_public.clone();
         let gate_lan = remote_state.gate_lan.clone();
         let lan_status = remote_state.lan_status.clone();
+        let lan_endpoint = remote_state.lan_endpoint.clone();
+        let account = account.clone();
         let flag = gate_public_flag.clone();
         cx.tasks.spawn(async move {
             let mut lan_service: Option<ridge_kernel::lan::LanService> = None;
+            let mut lan_error: Option<String> = None;
             loop {
                 flag.store(
                     gate_public.with_untracked(|open| *open),
                     std::sync::atomic::Ordering::Relaxed,
                 );
-                let lan_open = gate_lan.with_untracked(|open| *open);
-                if lan_open && lan_service.is_none() {
+                // Remote requires login: signing out stops the LAN
+                // listener even if the gate checkbox was left on.
+                let lan_open = gate_lan.with_untracked(|open| *open)
+                    && account.with_untracked(|account| account.logged_in);
+                if !lan_open {
+                    lan_error = None;
+                }
+                if lan_open && lan_service.is_none() && lan_error.is_none() {
                     let data_dir = ridge_kernel::cloud::kernel_data_dir(
                         ridge_kernel::cloud::KernelEntry::Desktop,
                     );
@@ -500,7 +573,10 @@ fn build(cx: &mut zgx_desktop::WindowContext) {
                     ) {
                         Ok(service) => lan_service = Some(service),
                         Err(err) => {
-                            lan_status.set(format!("局域网闸已开 · LAN 服务失败（{err}）"));
+                            // Keep the failure visible until the gate is
+                            // cycled; retrying every 500ms only hid it
+                            // behind a permanent "starting" line.
+                            lan_error = Some(err.to_string());
                         }
                     }
                 }
@@ -508,9 +584,27 @@ fn build(cx: &mut zgx_desktop::WindowContext) {
                     service.stop();
                 }
                 let snapshot = lan_service.as_ref().map(|service| service.snapshot());
-                let line = ridge_kernel::lan::lan_snapshot_line(lan_open, snapshot.as_ref());
+                let line = match &lan_error {
+                    Some(err) if lan_open => {
+                        format!("局域网闸已开 · LAN 服务失败（{err}）· 关闭后重新开启重试")
+                    }
+                    _ => ridge_kernel::lan::lan_snapshot_line(lan_open, snapshot.as_ref()),
+                };
                 if lan_status.with_untracked(|current| current != &line) {
                     lan_status.set(line);
+                }
+                let endpoint = snapshot
+                    .as_ref()
+                    .filter(|snap| snap.listening && !snap.local_ip.is_empty())
+                    .map(|snap| {
+                        format!(
+                            "ridge://lan?host={}&port={}&fp={}",
+                            snap.local_ip, snap.port, snap.fingerprint
+                        )
+                    })
+                    .unwrap_or_default();
+                if lan_endpoint.with_untracked(|current| current != &endpoint) {
+                    lan_endpoint.set(endpoint);
                 }
                 zgx::timer::sleep(std::time::Duration::from_millis(500)).await;
             }
@@ -634,6 +728,7 @@ fn build(cx: &mut zgx_desktop::WindowContext) {
         let controller_status = remote_state.controller_status.clone();
         let login_status = remote_state.login_status.clone();
         let remote_output = remote_state.remote_output.clone();
+        let account = account.clone();
         let (remote_bytes_tx, remote_bytes_rx) = std::sync::mpsc::channel::<Vec<u8>>();
         cx.tasks.spawn(async move {
             let mut view = ridge_kernel::remote_view::RemoteTerminalView::default();
@@ -652,7 +747,7 @@ fn build(cx: &mut zgx_desktop::WindowContext) {
         });
         let (tx, rx) = std::sync::mpsc::channel::<(bool, String)>();
         let (login_result_tx, login_result_rx) =
-            std::sync::mpsc::channel::<(String, Option<String>)>();
+            std::sync::mpsc::channel::<(String, Option<chrome::AccountView>)>();
         // Login thread (CHG-069): kernel login + persist, then refresh
         // shared auth and the device list projection. The password only
         // ever travels in the login request body.
@@ -663,7 +758,51 @@ fn build(cx: &mut zgx_desktop::WindowContext) {
                 let config = ridge_kernel::cloud::CloudConfig::from_env();
                 let dir =
                     ridge_kernel::cloud::kernel_data_dir(ridge_kernel::cloud::KernelEntry::Desktop);
-                while let Ok((email, password)) = login_rx.recv() {
+                // Startup: renew expired access via persisted refresh
+                // cookie so a previously logged-in machine regains
+                // access capability without re-typing the password.
+                {
+                    let status = ridge_kernel::session::ensure_fresh_session(
+                        &config,
+                        &dir,
+                        std::time::Duration::from_secs(10),
+                    );
+                    if let ridge_kernel::session::SessionStatus::Persisted(session) = &status {
+                        if let Ok(mut auth) = shared_auth.lock() {
+                            *auth = Some((session.user_token.clone(), session.username.clone()));
+                        }
+                        let _ = login_result_tx
+                            .send((status.status_line(), Some(account_from_session(&status))));
+                    }
+                }
+                loop {
+                    let (email, password) =
+                        match login_rx.recv_timeout(std::time::Duration::from_secs(300)) {
+                            Ok(pair) => pair,
+                            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                                let status = ridge_kernel::session::ensure_fresh_session(
+                                    &config,
+                                    &dir,
+                                    std::time::Duration::from_secs(10),
+                                );
+                                if let ridge_kernel::session::SessionStatus::Persisted(session) =
+                                    &status
+                                {
+                                    if let Ok(mut auth) = shared_auth.lock() {
+                                        *auth = Some((
+                                            session.user_token.clone(),
+                                            session.username.clone(),
+                                        ));
+                                    }
+                                    let _ = login_result_tx.send((
+                                        status.status_line(),
+                                        Some(account_from_session(&status)),
+                                    ));
+                                }
+                                continue;
+                            }
+                            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+                        };
                     match ridge_kernel::session::login_and_persist(
                         &config,
                         &email,
@@ -672,9 +811,10 @@ fn build(cx: &mut zgx_desktop::WindowContext) {
                         std::time::Duration::from_secs(10),
                     ) {
                         Ok(session) => {
-                            let line =
-                                ridge_kernel::session::SessionStatus::Persisted(session.clone())
-                                    .status_line();
+                            let persisted =
+                                ridge_kernel::session::SessionStatus::Persisted(session.clone());
+                            let line = persisted.status_line();
+                            let account_view = account_from_session(&persisted);
                             if let Ok(mut auth) = shared_auth.lock() {
                                 *auth =
                                     Some((session.user_token.clone(), session.username.clone()));
@@ -698,7 +838,7 @@ fn build(cx: &mut zgx_desktop::WindowContext) {
                                 Err(err) => format!("设备列表获取失败（{err}）"),
                             };
                             let _ = tx.send((true, devices));
-                            let _ = login_result_tx.send((line, None));
+                            let _ = login_result_tx.send((line, Some(account_view)));
                         }
                         Err(err) => {
                             let _ = login_result_tx.send((format!("登录失败（{err}）"), None));
@@ -709,8 +849,11 @@ fn build(cx: &mut zgx_desktop::WindowContext) {
             cx.tasks.spawn(async move {
                 loop {
                     match login_result_rx.try_recv() {
-                        Ok((line, _)) => {
+                        Ok((line, account_view)) => {
                             login_status.set(line);
+                            if let Some(view) = account_view {
+                                account.set(view);
+                            }
                         }
                         Err(std::sync::mpsc::TryRecvError::Empty) => {
                             zgx::timer::sleep(std::time::Duration::from_millis(200)).await;
@@ -1644,6 +1787,7 @@ fn build(cx: &mut zgx_desktop::WindowContext) {
             .px(tok::space::S5 as f32)
             .gap(tok::space::S4 as f32)
             .items_center()
+            .overflow_hidden()
             .bg(rgba(crate::panes::tok_rgba(
                 tok::color::BG_SURFACE,
                 tok::material::SURFACE_OPACITY,
@@ -1652,6 +1796,16 @@ fn build(cx: &mut zgx_desktop::WindowContext) {
             .child(chrome::caption_inset(controls.clone(), true))
             .child(chrome::avatar_menu(
                 avatar_open,
+                account.clone(),
+                Rc::new({
+                    let remote_state = remote_state.clone();
+                    move || {
+                        // Avatar login entry: the accept tab leads with
+                        // the real login form / account status.
+                        remote_state.accept.set(true);
+                        remote_state.fade.open();
+                    }
+                }),
                 Rc::new({
                     let remote_state = remote_state.clone();
                     move || {
@@ -1667,7 +1821,22 @@ fn build(cx: &mut zgx_desktop::WindowContext) {
                     }
                 }),
                 open_settings.clone(),
-                Rc::new(|| println!("SIGNOUT")),
+                Rc::new({
+                    let account = account.clone();
+                    let shared_auth = shared_auth.clone();
+                    let login_status = remote_state.login_status.clone();
+                    move || {
+                        let dir = ridge_kernel::cloud::kernel_data_dir(
+                            ridge_kernel::cloud::KernelEntry::Desktop,
+                        );
+                        let _ = ridge_kernel::session::clear_session(&dir);
+                        if let Ok(mut auth) = shared_auth.lock() {
+                            *auth = None;
+                        }
+                        account.set(chrome::account_view(None, None, false, "未登录"));
+                        login_status.set("已退出 · 本地登录凭据已清除".to_string());
+                    }
+                }),
             ))
             .child(keyed(
                 move || key_entries.get().iter().map(|entry| entry.id.clone()).collect::<Vec<_>>(),
@@ -1721,6 +1890,9 @@ fn build(cx: &mut zgx_desktop::WindowContext) {
                             if note.is_empty() { "就绪".to_string() } else { note }
                         }
                     })
+                    .truncate()
+                    .max_w(180.)
+                    .min_w(0.)
                     .text_size(tok::font::UI_SIZE_XS as f32)
                     .text_color(rgb(crate::panes::tok_rgb(tok::color::FG_MUTED))),
                 ),
@@ -1748,7 +1920,7 @@ fn build(cx: &mut zgx_desktop::WindowContext) {
             .child(chrome::caption_inset(controls, false))
     };
 
-    // ---- body: commune singleton panel (left column) over the editor -----
+    // ---- body: editor full-size; commune/communion float over it -----
     let body = switch(
         {
             // CHG-040: the switch keys on the transitions' mount signals, so
@@ -1891,9 +2063,10 @@ fn build(cx: &mut zgx_desktop::WindowContext) {
                         }
                     },
                 );
-                // The left column: the visible singleton panels, stacked when
-                // both are shown (§3.7 default = left column; the v1
-                // composition is recorded in the roadmap).
+                // Commune/Communion are floating overlays, not layout
+                // columns: the editor keeps the full body size whether a
+                // panel is open or not, so toggling never relayouts the
+                // window or resizes the terminal panes underneath.
                 let left = match (show_commune, show_communion) {
                     (false, false) => None,
                     (true, false) => Some(commune_fade.wrap(panels::commune_panel_view(
@@ -1910,7 +2083,7 @@ fn build(cx: &mut zgx_desktop::WindowContext) {
                             min: 160.,
                             max: 640.,
                             min_rest: 160.,
-                            label: Some("面板高度".to_string()),
+                            label: Some("上下分割".to_string()),
                             ..Default::default()
                         },
                         commune_fade.wrap(panels::commune_panel_view(
@@ -1924,21 +2097,46 @@ fn build(cx: &mut zgx_desktop::WindowContext) {
                 };
                 match left {
                     None => editor,
-                    Some(panel) => split(
-                        panel_width.clone(),
-                        SplitOptions {
-                            vertical: false,
-                            min: 200.,
-                            max: 420.,
-                            // The editor keeps a usable width (CHG-058
-                            // R-004): the panel divider stops short of it.
-                            min_rest: 480.,
-                            label: Some("面板宽度".to_string()),
-                            ..Default::default()
-                        },
-                        panel,
-                        editor,
-                    ),
+                    Some(panel) => {
+                        let panel_width = panel_width.clone();
+                        let window_bounds = slots.window_bounds.clone();
+                        div()
+                            .w_full()
+                            .h_full()
+                            .min_w(0.)
+                            .min_h(0.)
+                            .child(editor.w_full().h_full())
+                            .child(
+                                column()
+                                    .absolute()
+                                    .top(8.)
+                                    .left(8.)
+                                    .bottom(8.)
+                                    .overflow_hidden()
+                                    .rounded(tok::radius::LG as f32)
+                                    .bg(rgba(crate::panes::tok_rgba(tok::color::BG_PANEL, 0.97)))
+                                    .backdrop_blur(tok::material::BLUR_MD_PX as f32)
+                                    .border(1.)
+                                    .border_color(rgb(crate::panes::tok_rgb(
+                                        tok::color::BORDER_DEFAULT,
+                                    )))
+                                    .shadow(BoxShadow {
+                                        color: Color(0, 0, 0, 128),
+                                        offset: Transform { x: 0., y: 16. },
+                                        blur_radius: 24.,
+                                        spread: 0.,
+                                    })
+                                    .reactive_style(move || {
+                                        let window_w = window_bounds.get().size.0 as f32;
+                                        let width = panel_width
+                                            .get()
+                                            .clamp(220., 360.)
+                                            .min((window_w - 16.).max(160.));
+                                        Styles::new().w(width)
+                                    })
+                                    .child(panel.grow().min_h(0.).w_full()),
+                            )
+                    }
                 }
             }
         },

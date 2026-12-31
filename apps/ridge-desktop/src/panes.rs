@@ -502,6 +502,22 @@ pub fn ridge_scroll(offset: Signal<f32>) -> View {
     scroll(offset).scrollbar_style(scrollbar_style())
 }
 
+/// Horizontal twin of `ridge_scroll`: content wider than its pane scrolls
+/// sideways with the same global scrollbar instead of being clipped.
+pub fn ridge_scroll_x(offset: Signal<f32>) -> View {
+    scroll_x(offset).scrollbar_style(scrollbar_style())
+}
+
+/// Wrap content in a vertical scroll viewport that owns its offset:
+/// anything taller than its pane scrolls with the global scrollbar
+/// instead of clipping or pushing the layout around.
+pub fn scrollable_y(view: View) -> View {
+    component(move |cx| {
+        let offset = cx.state(0f32);
+        ridge_scroll(offset).grow().w_full().min_w(0.).min_h(0.).child(view)
+    })
+}
+
 /// `motion.easing.standard` — `cubic-bezier(0.2, 0, 0, 1)` (§1.8).
 pub fn ease_standard(t: f32) -> f32 {
     cubic_bezier(0.2, 0., 0., 1., t)
@@ -869,7 +885,10 @@ pub fn tab_strip(
                             row()
                                 .id(format!("tab-{id}"))
                                 .h(24.)
-                                .shrink_0()
+                                .flex_shrink(1.)
+                                .min_w(56.)
+                                .max_w(220.)
+                                .overflow_hidden()
                                 .flex_nowrap()
                                 .px(tok::space::S4 as f32)
                                 .gap(tok::space::S3 as f32)
@@ -897,6 +916,7 @@ pub fn tab_strip(
                                                 .child(crate::ui::icon(icon_path, 13.0, color))
                                                 .child(
                                                     text(label.clone())
+                                                        .truncate()
                                                         .text_size(tok::font::UI_SIZE_XS as f32)
                                                         .text_color(rgb(color)),
                                                 )

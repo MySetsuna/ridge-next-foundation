@@ -96,6 +96,11 @@ pub fn ws_tab(
         move || {
             div()
                 .h(24.)
+                .max_w(200.)
+                .min_w(56.)
+                .flex_shrink(1.)
+                .flex_nowrap()
+                .overflow_hidden()
                 .px(tok::space::S5 as f32)
                 .rounded(tok::radius::MD as f32)
                 .items_center()
@@ -106,9 +111,13 @@ pub fn ws_tab(
                 } else {
                     rgba(0x00000000)
                 })
-                .child(text(name).text_size(tok::font::UI_SIZE_XS as f32).text_color(rgb(tok_rgb(
-                    if active { tok::color::FG_DEFAULT } else { tok::color::FG_MUTED },
-                ))))
+                .child(text(name).truncate().text_size(tok::font::UI_SIZE_XS as f32).text_color(
+                    rgb(tok_rgb(if active {
+                        tok::color::FG_DEFAULT
+                    } else {
+                        tok::color::FG_MUTED
+                    })),
+                ))
                 .hover(hover_wash)
                 .active(active_wash)
         },
@@ -133,6 +142,9 @@ pub fn agent_pill(label: &'static str, on_click: impl Fn() + 'static) -> View {
         move || {
             row()
                 .h(24.)
+                .min_w(0.)
+                .flex_shrink(1.)
+                .overflow_hidden()
                 .px(tok::space::S5 as f32)
                 .gap(tok::space::S3 as f32)
                 .rounded(tok::radius::FULL as f32)
@@ -142,6 +154,8 @@ pub fn agent_pill(label: &'static str, on_click: impl Fn() + 'static) -> View {
                 .border_color(rgb(tok_rgb(tok::color::BORDER_DEFAULT)))
                 .child(
                     text(label)
+                        .truncate()
+                        .min_w(0.)
                         .text_size(tok::font::UI_SIZE_XS as f32)
                         .text_color(rgb(tok_rgb(tok::color::FG_DEFAULT))),
                 )
@@ -157,66 +171,132 @@ pub fn agent_pill(label: &'static str, on_click: impl Fn() + 'static) -> View {
     )
 }
 
+/// Real account projection for the avatar (never a hardcoded person):
+/// initial from the username/email, green dot only when logged in, and a
+/// menu label carrying username + plan, or an honest not-logged-in state.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AccountView {
+    pub initial: String,
+    pub label: String,
+    pub logged_in: bool,
+}
+
+pub fn account_view(
+    display: Option<&str>,
+    plan: Option<&str>,
+    logged_in: bool,
+    note: &str,
+) -> AccountView {
+    let display = display.map(str::trim).filter(|name| !name.is_empty());
+    // Not logged in: the default little-crab character avatar, whatever
+    // stale name an expired session still carries.
+    let initial = if logged_in {
+        display
+            .and_then(|name| name.chars().next())
+            .map(|ch| ch.to_uppercase().collect::<String>())
+            .unwrap_or_else(|| "🦀".to_string())
+    } else {
+        "🦀".to_string()
+    };
+    let label = if logged_in {
+        let plan = plan
+            .map(str::trim)
+            .filter(|plan| !plan.is_empty())
+            .map(|plan| format!(" · {plan}"))
+            .unwrap_or_default();
+        format!("{} · 已登录{plan}", display.unwrap_or("未命名"))
+    } else {
+        match display {
+            Some(name) => format!("{name} · {note}"),
+            None => note.to_string(),
+        }
+    };
+    AccountView { initial, label, logged_in }
+}
+
+/// A remote menu entry: disabled with a hover explanation until logged in.
+fn remote_item(label: &str, action: Rc<dyn Fn()>, logged_in: bool) -> View {
+    let view = menu_item(label.to_string()).on_click(move || action());
+    if logged_in { view } else { view.disabled(true).tooltip("需要登录后才能使用远程功能") }
+}
+
 /// The account avatar: circle initial + login dot, anchoring the permission
-/// menu (remote connect / accept, settings, sign-out — §3.1).
+/// menu (remote connect / accept, settings, sign-out ? ?3.1). Rebuilds when
+/// the real session projection changes (login, expiry, sign-out).
 pub fn avatar_menu(
     open: Signal<bool>,
+    account: Signal<AccountView>,
+    on_login: Rc<dyn Fn()>,
     on_connect: Rc<dyn Fn()>,
     on_accept: Rc<dyn Fn()>,
     on_settings: Rc<dyn Fn()>,
     on_signout: Rc<dyn Fn()>,
 ) -> View {
-    let anchor = row()
-        .id("avatar")
-        .items_end()
-        .gap(tok::space::S1 as f32)
-        .child(
-            div()
-                .w(24.)
-                .h(24.)
-                .rounded(tok::radius::FULL as f32)
-                .items_center()
-                .bg(rgb(tok_rgb(tok::color::ACCENT_SUBTLE)))
-                .hover(hover_wash)
-                .active(active_wash)
-                .border(1.)
-                .border_color(rgb(tok_rgb(tok::color::ACCENT_HOVER)))
+    switch(
+        move || account.get(),
+        move |account: AccountView, _cx: &mut Context| {
+            let dot = if account.logged_in {
+                tok::color::STATUS_SUCCESS_FG
+            } else {
+                tok::color::FG_FAINT
+            };
+            let anchor = button()
+                .id("avatar")
+                .items_end()
+                .gap(tok::space::S1 as f32)
                 .child(
-                    text("Z")
-                        .text_size(tok::font::UI_SIZE_XS as f32)
-                        .text_color(rgb(tok_rgb(tok::color::FG_ON_ACCENT))),
-                ),
-        )
-        .child(
-            div()
-                .w(7.)
-                .h(7.)
-                .rounded(tok::radius::FULL as f32)
-                .bg(rgb(tok_rgb(tok::color::STATUS_SUCCESS_FG))),
-        );
-    let item = |label: &str, action: Rc<dyn Fn()>| {
-        let action = action.clone();
-        menu_item(label.to_string()).on_click(move || action())
-    };
-    menu("账号", open, anchor)
-        .child(
-            div().px(tok::space::S4 as f32).py(tok::space::S3 as f32).child(
-                text("zengziyu · 已登录")
-                    .text_size(tok::font::UI_SIZE_XS as f32)
-                    .text_color(rgb(tok_rgb(tok::color::FG_MUTED))),
-            ),
-        )
-        .child(menu_sep())
-        .child(item("远程 · 接入（出站）", on_connect))
-        .child(item("远程 · 被接入（入站）", on_accept))
-        .child(menu_sep())
-        .child(item("设置", on_settings))
-        .child(menu_sep())
-        .child(
-            menu_item("退出登录".to_string())
-                .text_color(rgb(tok_rgb(tok::color::STATUS_DANGER_FG)))
-                .on_click(move || on_signout()),
-        )
+                    div()
+                        .w(24.)
+                        .h(24.)
+                        .rounded(tok::radius::FULL as f32)
+                        .items_center()
+                        .justify_center()
+                        .bg(rgb(tok_rgb(tok::color::ACCENT_SUBTLE)))
+                        .hover(hover_wash)
+                        .active(active_wash)
+                        .border(1.)
+                        .border_color(rgb(tok_rgb(tok::color::ACCENT_HOVER)))
+                        .child(
+                            text(account.initial.clone())
+                                .text_size(tok::font::UI_SIZE_XS as f32)
+                                .text_color(rgb(tok_rgb(tok::color::FG_ON_ACCENT))),
+                        ),
+                )
+                .child(div().w(7.).h(7.).rounded(tok::radius::FULL as f32).bg(rgb(tok_rgb(dot))))
+                .tooltip(if account.logged_in {
+                    account.label.clone()
+                } else {
+                    "未登录 · 点击登录".to_string()
+                });
+            let item = |label: &str, action: Rc<dyn Fn()>| {
+                let action = action.clone();
+                menu_item(label.to_string()).on_click(move || action())
+            };
+            let signout_label = if account.logged_in { "退出登录" } else { "未登录" };
+            let on_signout = on_signout.clone();
+            menu("账号", open.clone(), anchor)
+                .child(
+                    div().px(tok::space::S4 as f32).py(tok::space::S3 as f32).child(
+                        text(account.label.clone())
+                            .text_size(tok::font::UI_SIZE_XS as f32)
+                            .text_color(rgb(tok_rgb(tok::color::FG_MUTED))),
+                    ),
+                )
+                .child(menu_sep())
+                .child(if account.logged_in { div() } else { item("登录", on_login.clone()) })
+                .child(remote_item("远程 · 接入设备", on_connect.clone(), account.logged_in))
+                .child(remote_item("远程 · 被接入", on_accept.clone(), account.logged_in))
+                .child(menu_sep())
+                .child(item("设置", on_settings.clone()))
+                .child(menu_sep())
+                .child(
+                    menu_item(signout_label.to_string())
+                        .text_color(rgb(tok_rgb(tok::color::STATUS_DANGER_FG)))
+                        .disabled(!account.logged_in)
+                        .on_click(move || on_signout()),
+                )
+        },
+    )
 }
 
 /// The workspace dropdown: list, inline rename row for a fresh untitled
@@ -234,7 +314,7 @@ pub fn ws_dropdown(
     rename_name: Signal<String>,
     on_rename: Rc<dyn Fn(String)>,
 ) -> View {
-    let anchor = div()
+    let anchor = button()
         .id("ws-more")
         .w(24.)
         .h(24.)
@@ -322,4 +402,29 @@ fn text_span_ok() -> View {
 
 fn menu_sep() -> View {
     div().h(1.).w_full().bg(rgb(tok_rgb(tok::color::BORDER_DEFAULT)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::account_view;
+
+    #[test]
+    fn account_view_uses_real_username_and_plan() {
+        let view = account_view(Some("jiang"), Some("free"), true, "已登录");
+        assert_eq!(view.initial, "J");
+        assert_eq!(view.label, "jiang · 已登录 · free");
+        assert!(view.logged_in);
+    }
+
+    #[test]
+    fn account_view_honest_when_logged_out_or_expired() {
+        let out = account_view(None, None, false, "未登录");
+        assert_eq!(out.initial, "🦀");
+        assert_eq!(out.label, "未登录");
+        assert!(!out.logged_in);
+        let expired = account_view(Some("jiang"), Some("free"), false, "登录已过期");
+        assert_eq!(expired.initial, "🦀");
+        assert_eq!(expired.label, "jiang · 登录已过期");
+        assert!(!expired.logged_in);
+    }
 }

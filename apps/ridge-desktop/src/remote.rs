@@ -36,6 +36,9 @@ pub struct RemoteState {
     /// over `motion.duration.fast` before unmounting — instant under the
     /// system reduced-motion preference, with the state change intact.
     pub fade: crate::panes::Transition,
+    /// Real account projection shared with the header avatar: remote
+    /// controls stay disabled (with a hover explanation) until logged in.
+    pub account: Signal<crate::chrome::AccountView>,
     /// `false` = 接入 (connect), `true` = 被接入 (accept).
     pub accept: Signal<bool>,
     // Connect tab.
@@ -98,6 +101,23 @@ pub struct RemoteState {
     pub on_remote_input: Rc<dyn Fn(String)>,
     /// LAN gate projection (CHG-070): honest not-listening stage.
     pub lan_status: Signal<String>,
+    /// QR payload while the LAN service is really listening
+    /// (`ridge://lan?host=..&port=..&fp=..`); empty otherwise.
+    pub lan_endpoint: Signal<String>,
+}
+
+/// Remote controls require login: disabled + hover explanation otherwise.
+trait RemoteGate {
+    fn remote_gate(self, logged_in: bool) -> View;
+}
+impl RemoteGate for View {
+    fn remote_gate(self, logged_in: bool) -> View {
+        if logged_in { self } else { self.disabled(true).tooltip("需要登录后才能使用远程功能") }
+    }
+}
+
+fn logged_in(state: &RemoteState) -> bool {
+    state.account.with_untracked(|account| account.logged_in)
 }
 
 fn label(content: &str) -> View {
@@ -190,6 +210,25 @@ fn input(placeholder: &str, value: Signal<String>, wide: bool) -> View {
 /// The kernel thread performs login and persists the user JWT in the
 /// desktop kernel data directory; the panel only projects the result.
 fn login_section(state: &RemoteState) -> View {
+    if logged_in(state) {
+        let label = state.account.with_untracked(|account| account.label.clone());
+        let login_status = state.login_status.clone();
+        return column()
+            .w_full()
+            .gap(tok::space::S3 as f32)
+            .p(tok::space::S5 as f32)
+            .rounded(tok::radius::LG as f32)
+            .bg(rgba(tok_rgb_alpha(tok::state::HOVER)))
+            .border(1.)
+            .border_color(rgb(tok_rgb(tok::color::BORDER_DEFAULT)))
+            .child(heading("账号"))
+            .child(note(&label))
+            .child({
+                text_signal(move || login_status.get())
+                    .text_size(tok::font::UI_SIZE_XS as f32)
+                    .text_color(rgb(tok_rgb(tok::color::FG_MUTED)))
+            });
+    }
     let email = state.login_email.clone();
     let password = state.login_password.clone();
     let login_status = state.login_status.clone();
@@ -276,6 +315,7 @@ fn share_section(state: &RemoteState) -> View {
                         .rounded(tok::radius::MD as f32)
                         .bg(rgba(tok_rgb_alpha(tok::state::SELECTED)))
                         .child(text("分享").text_size(tok::font::UI_SIZE_SM as f32))
+                        .remote_gate(logged_in(state))
                         .on_click(move || {
                             let grantee = grantee_submit.with_untracked(|g| g.trim().to_string());
                             let workspace =
@@ -299,6 +339,7 @@ fn share_section(state: &RemoteState) -> View {
                         .rounded(tok::radius::MD as f32)
                         .bg(rgba(tok_rgb_alpha(tok::state::HOVER)))
                         .child(text("撤销").text_size(tok::font::UI_SIZE_SM as f32))
+                        .remote_gate(logged_in(state))
                         .on_click(move || {
                             let id = grant_submit.with_untracked(|g| g.trim().to_string());
                             if !id.is_empty() {
@@ -313,6 +354,7 @@ fn share_section(state: &RemoteState) -> View {
                         .rounded(tok::radius::MD as f32)
                         .bg(rgba(tok_rgb_alpha(tok::state::HOVER)))
                         .child(text("刷新").text_size(tok::font::UI_SIZE_SM as f32))
+                        .remote_gate(logged_in(state))
                         .on_click(move || {
                             on_share("refresh".into(), String::new(), String::new());
                         }),
@@ -373,6 +415,7 @@ fn remote_terminal_section(state: &RemoteState) -> View {
                         .rounded(tok::radius::MD as f32)
                         .bg(rgba(tok_rgb_alpha(tok::state::SELECTED)))
                         .child(text("发送").text_size(tok::font::UI_SIZE_SM as f32))
+                        .remote_gate(logged_in(state))
                         .on_click(move || {
                             let line = input_submit.with_untracked(|l| l.clone());
                             input_submit.set(String::new());
@@ -435,6 +478,7 @@ fn connect_tab(state: &RemoteState) -> View {
                                 .rounded(tok::radius::MD as f32)
                                 .bg(rgba(tok_rgb_alpha(tok::state::SELECTED)))
                                 .child(text("连接").text_size(tok::font::UI_SIZE_SM as f32))
+                                .remote_gate(logged_in(state))
                                 .on_click({
                                     let note = note_signal.clone();
                                     let on_connect = on_connect.clone();
@@ -505,6 +549,133 @@ fn connect_tab(state: &RemoteState) -> View {
         .child(note("host ≠ SSH · 断开 ≠ 杀（远端 PTY 存活）"))
 }
 
+/// QR enrollment state: never a bare placeholder. Each stage says what is
+/// missing (login, gate, service) and the ready stage renders a real QR
+/// of the LAN endpoint the kernel is actually listening on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum QrState {
+    LoggedOut,
+    GateOff,
+    StartingOrFailed,
+    Ready,
+}
+
+fn qr_state(logged_in: bool, gate_lan: bool, endpoint: &str) -> QrState {
+    match (logged_in, gate_lan, endpoint.is_empty()) {
+        (false, _, _) => QrState::LoggedOut,
+        (true, false, _) => QrState::GateOff,
+        (true, true, true) => QrState::StartingOrFailed,
+        (true, true, false) => QrState::Ready,
+    }
+}
+
+fn qr_canvas(payload: String) -> View {
+    let modules: Vec<bool> = match qrcode::QrCode::new(payload.as_bytes()) {
+        Ok(code) => {
+            code.to_colors().into_iter().map(|color| color == qrcode::Color::Dark).collect()
+        }
+        Err(_) => Vec::new(),
+    };
+    let width = (modules.len() as f32).sqrt() as usize;
+    canvas(move |(w, h)| {
+        let mut draw = Canvas::new();
+        let mut bg = Path::builder();
+        bg.move_to(0., 0.).line_to(w, 0.).line_to(w, h).line_to(0., h);
+        if let Ok(path) = bg.build() {
+            draw.fill(path, rgb(0xffffff));
+        }
+        if width == 0 {
+            return draw;
+        }
+        let quiet = 2usize;
+        let cell = w.min(h) / (width + quiet * 2) as f32;
+        let mut fg = Path::builder();
+        for (index, dark) in modules.iter().enumerate() {
+            if !dark {
+                continue;
+            }
+            let x = ((index % width) + quiet) as f32 * cell;
+            let y = ((index / width) + quiet) as f32 * cell;
+            fg.move_to(x, y).line_to(x + cell, y).line_to(x + cell, y + cell).line_to(x, y + cell);
+        }
+        if let Ok(path) = fg.build() {
+            draw.fill(path, rgb(0x111111));
+        }
+        draw
+    })
+    .w(132.)
+    .h(132.)
+    .rounded(tok::radius::MD as f32)
+    .overflow_hidden()
+}
+
+fn qr_section(state: &RemoteState) -> View {
+    let account = state.account.clone();
+    let gate = state.gate_lan.clone();
+    let endpoint = state.lan_endpoint.clone();
+    let status = state.lan_status.clone();
+    switch(
+        move || (account.get().logged_in, gate.get(), endpoint.get(), status.get()),
+        move |(logged_in, gate_lan, endpoint, status): (bool, bool, String, String),
+              _cx: &mut Context| {
+            let (box_text, title, detail): (Option<String>, &str, String) =
+                match qr_state(logged_in, gate_lan, &endpoint) {
+                    QrState::LoggedOut => (
+                        Some("\u{1f980}".to_string()),
+                        "扫码绑定",
+                        "未登录：登录后开启局域网生成二维码".to_string(),
+                    ),
+                    QrState::GateOff => (
+                        Some("QR".to_string()),
+                        "扫码绑定",
+                        "未开启局域网：打开上方局域网闸后生成".to_string(),
+                    ),
+                    QrState::StartingOrFailed => {
+                        (Some("…".to_string()), "扫码绑定", status.clone())
+                    }
+                    QrState::Ready => (None, "扫码绑定", endpoint.clone()),
+                };
+            let qr_box = match box_text {
+                Some(text) => div()
+                    .w(132.)
+                    .h(132.)
+                    .rounded(tok::radius::MD as f32)
+                    .border(1.)
+                    .border_color(rgb(tok_rgb(tok::color::BORDER_STRONG)))
+                    .items_center()
+                    .justify_center()
+                    .child(note(&text)),
+                None => qr_canvas(endpoint.clone()),
+            };
+            row()
+                .w_full()
+                .gap(tok::space::S5 as f32)
+                .items_center()
+                .p(tok::space::S5 as f32)
+                .rounded(tok::radius::LG as f32)
+                .bg(rgba(tok_rgb_alpha(tok::state::HOVER)))
+                .border(1.)
+                .border_color(rgb(tok_rgb(tok::color::BORDER_DEFAULT)))
+                .child(qr_box)
+                .child(
+                    column()
+                        .grow()
+                        .min_w(0.)
+                        .gap(tok::space::S2 as f32)
+                        .child(heading(title))
+                        .child(
+                            text(detail)
+                                .truncate()
+                                .min_w(0.)
+                                .text_size(tok::font::UI_SIZE_XS as f32)
+                                .text_color(rgb(tok_rgb(tok::color::FG_FAINT))),
+                        )
+                        .child(note("扫码含局域网地址与指纹；连接时仍需 6 位动态码验证")),
+                )
+        },
+    )
+}
+
 /// The accept (入站) tab: dual gates as preferences beside the honest
 /// service status, QR enrollment labeled at-generation-time, and the
 /// device/connection groups with honest empty states.
@@ -514,6 +685,7 @@ fn accept_tab(state: &RemoteState) -> View {
     column()
         .w_full()
         .gap(tok::space::S4 as f32)
+        .child(login_section(state))
         .child(
             column()
                 .w_full()
@@ -551,7 +723,7 @@ fn accept_tab(state: &RemoteState) -> View {
                                         .child(heading("局域网允许接入"))
                                         .child(note("监听 :5001 · TLS 自签 CA · mDNS 广播")),
                                 )
-                                .child(checkbox("允许", gate_lan)),
+                                .child(checkbox("允许", gate_lan).remote_gate(logged_in(state))),
                         )
                         .child(
                             row()
@@ -565,7 +737,7 @@ fn accept_tab(state: &RemoteState) -> View {
                                         .child(heading("公网允许接入"))
                                         .child(note("ridge-cloud 登录 → 信令 · E2EE 就绪")),
                                 )
-                                .child(checkbox("允许", gate_public)),
+                                .child(checkbox("允许", gate_public).remote_gate(logged_in(state))),
                         ),
                 )
                 .child({
@@ -600,36 +772,7 @@ fn accept_tab(state: &RemoteState) -> View {
                 })
                 .child(note("关一不影响另一；关闭 = 拒新连接 + 断开该路现有连接")),
         )
-        .child(
-            row()
-                .w_full()
-                .gap(tok::space::S5 as f32)
-                .items_center()
-                .p(tok::space::S5 as f32)
-                .rounded(tok::radius::LG as f32)
-                .bg(rgba(tok_rgb_alpha(tok::state::HOVER)))
-                .border(1.)
-                .border_color(rgb(tok_rgb(tok::color::BORDER_DEFAULT)))
-                .child(
-                    div()
-                        .w(72.)
-                        .h(72.)
-                        .rounded(tok::radius::MD as f32)
-                        .border(1.)
-                        .border_color(rgb(tok_rgb(tok::color::BORDER_STRONG)))
-                        .items_center()
-                        .justify_center()
-                        .child(note("QR")),
-                )
-                .child(
-                    column()
-                        .grow()
-                        .gap(tok::space::S2 as f32)
-                        .child(heading("扫码绑定"))
-                        .child(note("扫码 → 输 6 位码 → /verify → token"))
-                        .child(note("二维码与动态码随 TOTP 绑定增量生成（不伪造）")),
-                ),
-        )
+        .child(qr_section(state))
         .child(section("已授权设备", "0", tok_rgb(tok::color::FG_FAINT)))
         .child(empty_row("暂无授权设备 · 撤销即失效"))
         .child(section("当前连接", "0", tok_rgb(tok::color::FG_FAINT)))
@@ -663,6 +806,8 @@ pub fn remote_panel(state: RemoteState) -> View {
                     .right(0.)
                     .bottom(0.)
                     .w(408.)
+                    .max_w(408.)
+                    .min_w(0.)
                     .p(tok::space::S5 as f32)
                     .gap(tok::space::S4 as f32)
                     .bg(rgba(tok_rgba(tok::color::BG_PANEL, PANEL_GLASS_OPACITY)))
@@ -736,17 +881,18 @@ pub fn remote_panel(state: RemoteState) -> View {
                     .child(switch(
                         {
                             let accept = state.accept.clone();
-                            move || accept.get()
+                            let account = state.account.clone();
+                            move || (accept.get(), account.get().logged_in)
                         },
                         {
                             let state = state.clone();
-                            move |is_accept: bool, _cx: &mut Context| {
+                            move |(is_accept, _logged_in): (bool, bool), _cx: &mut Context| {
                                 let body = if is_accept {
                                     accept_tab(&state)
                                 } else {
                                     connect_tab(&state)
                                 };
-                                body.grow().w_full()
+                                crate::panes::scrollable_y(body.w_full())
                             }
                         },
                     ))
@@ -780,4 +926,17 @@ pub fn remote_panel(state: RemoteState) -> View {
             }
         },
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{QrState, qr_state};
+
+    #[test]
+    fn qr_state_covers_login_gate_and_ready() {
+        assert_eq!(qr_state(false, true, "ridge://lan"), QrState::LoggedOut);
+        assert_eq!(qr_state(true, false, ""), QrState::GateOff);
+        assert_eq!(qr_state(true, true, ""), QrState::StartingOrFailed);
+        assert_eq!(qr_state(true, true, "ridge://lan"), QrState::Ready);
+    }
 }

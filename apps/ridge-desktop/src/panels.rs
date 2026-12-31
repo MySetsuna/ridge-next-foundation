@@ -120,15 +120,17 @@ pub fn panel_page(
 /// header are reserved for real data — with an empty registry each region
 /// states its empty truth.
 pub fn commune_member_page() -> View {
-    column()
-        .w_full()
-        .gap(tok::space::S4 as f32)
-        .child(label("名单 · 按组分簇"))
-        .child(empty_row("暂无 agent 会话 · registry 随 E 系列接入（§7.1）"))
-        .child(label("编组区"))
-        .child(empty_row("尚无编组 · 编组后可下发（lead 钉底 + 组底栏就位，§7.7）"))
-        .child(label("未分组"))
-        .child(empty_row("暂无未分组成员"))
+    crate::panes::scrollable_y(
+        column()
+            .w_full()
+            .gap(tok::space::S4 as f32)
+            .child(label("名单 · 按组分簇"))
+            .child(empty_row("暂无 agent 会话 · registry 随 E 系列接入（§7.1）"))
+            .child(label("编组区"))
+            .child(empty_row("尚无编组 · 编组后可下发（lead 钉底 + 组底栏就位，§7.7）"))
+            .child(label("未分组"))
+            .child(empty_row("暂无未分组成员")),
+    )
 }
 
 /// The history page (§7.4 历史页) with the settled three-mode toggle; the
@@ -147,39 +149,41 @@ pub fn commune_history_page(history_mode: Signal<HistoryMode>) -> View {
                 let cwd = history_mode.clone();
                 let agent = history_mode.clone();
                 let current = history_mode.clone();
-                column()
-                    .w_full()
-                    .gap(tok::space::S4 as f32)
-                    .child(
-                        row()
-                            .w_full()
-                            .items_center()
-                            .gap(tok::space::S3 as f32)
-                            .child(label("历史"))
-                            .child(div().grow())
-                            .child(seg(
-                                "平铺",
-                                current.with_untracked(|m| *m == HistoryMode::Flat),
-                                move || {
-                                    flat.set(HistoryMode::Flat);
-                                },
-                            ))
-                            .child(seg(
-                                "cwd 分组",
-                                current.with_untracked(|m| *m == HistoryMode::GroupedByCwd),
-                                move || {
-                                    cwd.set(HistoryMode::GroupedByCwd);
-                                },
-                            ))
-                            .child(seg(
-                                "agent 分组",
-                                current.with_untracked(|m| *m == HistoryMode::GroupedByAgent),
-                                move || {
-                                    agent.set(HistoryMode::GroupedByAgent);
-                                },
-                            )),
-                    )
-                    .child(empty_row("暂无历史记录 · exited 会话与导入随 E 系列出现（§7.3）"))
+                crate::panes::scrollable_y(
+                    column()
+                        .w_full()
+                        .gap(tok::space::S4 as f32)
+                        .child(
+                            row()
+                                .w_full()
+                                .items_center()
+                                .gap(tok::space::S3 as f32)
+                                .child(label("历史"))
+                                .child(div().grow())
+                                .child(seg(
+                                    "平铺",
+                                    current.with_untracked(|m| *m == HistoryMode::Flat),
+                                    move || {
+                                        flat.set(HistoryMode::Flat);
+                                    },
+                                ))
+                                .child(seg(
+                                    "cwd 分组",
+                                    current.with_untracked(|m| *m == HistoryMode::GroupedByCwd),
+                                    move || {
+                                        cwd.set(HistoryMode::GroupedByCwd);
+                                    },
+                                ))
+                                .child(seg(
+                                    "agent 分组",
+                                    current.with_untracked(|m| *m == HistoryMode::GroupedByAgent),
+                                    move || {
+                                        agent.set(HistoryMode::GroupedByAgent);
+                                    },
+                                )),
+                        )
+                        .child(empty_row("暂无历史记录 · exited 会话与导入随 E 系列出现（§7.3）")),
+                )
             }
         },
     )
@@ -233,6 +237,8 @@ pub fn commune_panel_view(
                 column()
                     .w_full()
                     .h_full()
+                    .min_h(0.)
+                    .overflow_hidden()
                     .p(tok::space::S5 as f32)
                     .gap(tok::space::S4 as f32)
                     .child(label("COMMUNE · 公社"))
@@ -294,22 +300,23 @@ pub fn commune_panel_view(
 /// The Communion panel (§6 两层): group list + event stream, both stating
 /// their empty truth until groups exist.
 pub fn communion_panel_view() -> View {
-    column()
-        .w_full()
-        .h_full()
-        .p(tok::space::S5 as f32)
-        .gap(tok::space::S4 as f32)
-        .child(label("COMMUNION · 协作"))
-        .child(label("层1 · 组列表"))
-        .child(empty_row("尚无组会话 · 向组下发后出现（§6 时序①）"))
-        .child(label("层2 · 事件流"))
-        .child(empty_row("选择组后显示事件流 · Auto-Run 默认关"))
-        .child(
-            text("下发 ≠ 编排 · lead 离线禁用不静默改投（不变量 9）")
-                .text_size(tok::font::UI_SIZE_XS as f32)
-                .text_color(rgb(tok_rgb(tok::color::FG_FAINT)))
-                .truncate(),
-        )
+    crate::panes::scrollable_y(
+        column()
+            .w_full()
+            .p(tok::space::S5 as f32)
+            .gap(tok::space::S4 as f32)
+            .child(label("COMMUNION · 协作"))
+            .child(label("层1 · 组列表"))
+            .child(empty_row("尚无组会话 · 向组下发后出现（§6 时序①）"))
+            .child(label("层2 · 事件流"))
+            .child(empty_row("选择组后显示事件流 · Auto-Run 默认关"))
+            .child(
+                text("下发 ≠ 编排 · lead 离线禁用不静默改投（不变量 9）")
+                    .text_size(tok::font::UI_SIZE_XS as f32)
+                    .text_color(rgb(tok_rgb(tok::color::FG_FAINT)))
+                    .truncate(),
+            ),
+    )
 }
 
 #[cfg(test)]

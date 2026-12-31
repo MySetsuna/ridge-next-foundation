@@ -14,3 +14,4 @@ ridge-kernel.workspace = true
 ridge-ui.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+qrcode = "0.14"
