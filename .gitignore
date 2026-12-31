@@ -17,3 +17,7 @@ node_modules/
 .spectree/evidence.json
 .spectree/need-spec-change.json
 .spectree/oauth-token.json
+
+/dist-win/
+*.exe
+*.zip
