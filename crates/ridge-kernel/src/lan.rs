@@ -583,6 +583,8 @@ pub fn connect_lan(
 pub struct LanSnapshot {
     pub listening: bool,
     pub port: u16,
+    /// LAN IPv4 peers should dial (empty until listening).
+    pub local_ip: String,
     pub fingerprint: String,
     pub peers: Vec<LanPeer>,
     pub accepted: usize,
@@ -601,7 +603,8 @@ pub fn lan_snapshot_line(gate_lan: bool, snapshot: Option<&LanSnapshot>) -> Stri
             format!("局域网闸已开 · LAN 服务失败（{}）", snap.error.as_deref().unwrap_or("unknown"))
         }
         Some(snap) if snap.listening => format!(
-            "局域网监听中 :{} TLS · 指纹 {} · 发现 {} 台 · 已接入 {}",
+            "局域网监听中 {}:{} TLS · 指纹 {} · 发现 {} 台 · 已接入 {}",
+            snap.local_ip,
             snap.port,
             fingerprint_short(&snap.fingerprint),
             snap.peers.len(),
@@ -657,6 +660,7 @@ impl LanService {
         let snapshot = Arc::new(Mutex::new(LanSnapshot {
             listening: true,
             port,
+            local_ip: local_ipv4().to_string(),
             fingerprint: fingerprint.clone(),
             ..Default::default()
         }));
@@ -873,6 +877,7 @@ mod tests {
         let snap = LanSnapshot {
             listening: true,
             port: LAN_PORT,
+            local_ip: "192.168.1.9".into(),
             fingerprint: "b".repeat(64),
             peers: vec![LanPeer {
                 name: "peer".into(),
@@ -884,7 +889,7 @@ mod tests {
             error: None,
         };
         let line = lan_snapshot_line(true, Some(&snap));
-        assert!(line.contains("监听中 :5001"), "{line}");
+        assert!(line.contains("192.168.1.9:5001"), "{line}");
         assert!(line.contains("发现 1 台"), "{line}");
         assert!(line.contains("已接入 2"), "{line}");
         assert_eq!(snap.peers[0].line(), "peer · 192.168.1.8:5001");

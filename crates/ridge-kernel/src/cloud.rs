@@ -265,6 +265,11 @@ pub struct CloudDevice {
 pub struct LoginResponse {
     pub token: String,
     pub user: CloudUser,
+    /// ridge_sso refresh cookie from Set-Cookie (native only, never in
+    /// JSON body). Without it the 15-min access token cannot renew and
+    /// local login silently dies.
+    #[serde(skip)]
+    pub refresh_token: Option<String>,
 }
 
 impl std::fmt::Debug for LoginResponse {
@@ -324,12 +329,27 @@ pub fn poll_request(config: &CloudConfig, poll_token: &str) -> (String, String) 
     (config.api_url("/device/poll"), serde_json::json!({ "poll_token": poll_token }).to_string())
 }
 
+pub fn parse_sso_cookie(set_cookie: &str) -> Option<String> {
+    let first = set_cookie.split(';').next()?.trim();
+    let (name, value) = first.split_once('=')?;
+    (name.trim() == "ridge_sso" && !value.trim().is_empty()).then(|| value.trim().to_string())
+}
+
 fn post_json(
     url: &str,
     body: &str,
     bearer: Option<&str>,
     timeout: Duration,
 ) -> Result<String, CloudError> {
+    post_json_cookies(url, body, bearer, timeout).map(|(text, _)| text)
+}
+
+fn post_json_cookies(
+    url: &str,
+    body: &str,
+    bearer: Option<&str>,
+    timeout: Duration,
+) -> Result<(String, Vec<String>), CloudError> {
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .timeout_global(Some(timeout))
         .http_status_as_error(false)
@@ -341,10 +361,16 @@ fn post_json(
     }
     let mut response = request.send(body).map_err(|e| CloudError::Transport(e.to_string()))?;
     let status = response.status().as_u16();
+    let cookies: Vec<String> = response
+        .headers()
+        .get_all("set-cookie")
+        .iter()
+        .filter_map(|v| v.to_str().ok().map(str::to_string))
+        .collect();
     let text =
         response.body_mut().read_to_string().map_err(|e| CloudError::Transport(e.to_string()))?;
     if (200..300).contains(&status) {
-        Ok(text)
+        Ok((text, cookies))
     } else {
         // Error bodies still carry the §2 envelope with a stable code.
         match parse_envelope::<serde_json::Value>(&text) {
@@ -363,7 +389,50 @@ pub fn login(
     timeout: Duration,
 ) -> Result<LoginResponse, CloudError> {
     let (url, body) = login_request(config, email, password);
-    parse_envelope(&post_json(&url, &body, None, timeout)?)
+    let (text, cookies) = post_json_cookies(&url, &body, None, timeout)?;
+    let mut response: LoginResponse = parse_envelope(&text)?;
+    response.refresh_token = cookies.iter().find_map(|c| parse_sso_cookie(c));
+    Ok(response)
+}
+
+/// Renew short access token via persisted refresh cookie
+/// (GET /auth/session, sliding 3-day server session).
+pub fn refresh_session(
+    config: &CloudConfig,
+    refresh_token: &str,
+    timeout: Duration,
+) -> Result<LoginResponse, CloudError> {
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_global(Some(timeout))
+        .http_status_as_error(false)
+        .build()
+        .into();
+    let mut response = agent
+        .get(&config.api_url("/auth/session"))
+        .header("Cookie", &format!("ridge_sso={refresh_token}"))
+        .call()
+        .map_err(|e| CloudError::Transport(e.to_string()))?;
+    let status = response.status().as_u16();
+    let cookies: Vec<String> = response
+        .headers()
+        .get_all("set-cookie")
+        .iter()
+        .filter_map(|v| v.to_str().ok().map(str::to_string))
+        .collect();
+    let text =
+        response.body_mut().read_to_string().map_err(|e| CloudError::Transport(e.to_string()))?;
+    if !(200..300).contains(&status) {
+        return match parse_envelope::<serde_json::Value>(&text) {
+            Err(api @ CloudError::Api { .. }) => Err(api),
+            _ => Err(CloudError::Http(status)),
+        };
+    }
+    let mut parsed: LoginResponse = parse_envelope(&text)?;
+    parsed.refresh_token = cookies
+        .iter()
+        .find_map(|c| parse_sso_cookie(c))
+        .or_else(|| Some(refresh_token.to_string()));
+    Ok(parsed)
 }
 
 /// Self-service device bind (§4.4): access token in, device token out.
@@ -664,6 +733,16 @@ mod tests {
     }
 
     #[test]
+    #[test]
+    fn sso_cookie_parsed_from_set_cookie() {
+        assert_eq!(
+            parse_sso_cookie("ridge_sso=abc123; Domain=.9527127.xyz; HttpOnly; Secure"),
+            Some("abc123".to_string())
+        );
+        assert_eq!(parse_sso_cookie("other=1; Path=/"), None);
+        assert_eq!(parse_sso_cookie("ridge_sso=; Max-Age=0"), None);
+    }
+
     fn credentials_roundtrip_and_corrupt_is_honest() {
         let dir = std::env::temp_dir().join(format!("ridge-kernel-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);

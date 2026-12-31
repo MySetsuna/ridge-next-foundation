@@ -17,7 +17,7 @@ use ridge_kernel::controller::{
 };
 use ridge_kernel::discovery::probe;
 use ridge_kernel::session::{
-    SessionStatus, clear_session, login_and_persist, resolve_session_from_env,
+    SessionStatus, clear_session, ensure_fresh_session, login_and_persist, resolve_session_from_env,
 };
 
 const TIMEOUT: Duration = Duration::from_secs(10);
@@ -173,7 +173,7 @@ fn cmd_status() -> i32 {
         Ok(health) => println!("ridge-cloud 可达（v{}）· {}", health.version, config.base_url()),
         Err(err) => println!("ridge-cloud 不可达（{err}）· {}", config.base_url()),
     }
-    let (session, _env) = resolve_session_from_env(&cli_dir());
+    let session = ensure_fresh_session(&config, &cli_dir(), TIMEOUT);
     println!("CLI 登录：{}", session.status_line());
     match load_credentials(&cli_dir()) {
         Ok(creds) => println!("CLI 配对：{}", account_status_line(creds.as_ref())),
@@ -189,7 +189,9 @@ fn cmd_status() -> i32 {
 /// Resolve a usable user token or print the honest reason. Returns
 /// `(token, username)`.
 fn require_login() -> Result<(String, Option<String>), i32> {
-    let (session, env_token) = resolve_session_from_env(&cli_dir());
+    let config = CloudConfig::from_env();
+    let session = ensure_fresh_session(&config, &cli_dir(), TIMEOUT);
+    let (_s, env_token) = resolve_session_from_env(&cli_dir());
     match session.token(env_token.as_deref()) {
         Some(token) => Ok((token.to_string(), session.username().map(str::to_string))),
         None => {

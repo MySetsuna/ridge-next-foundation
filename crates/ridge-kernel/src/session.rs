@@ -11,7 +11,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
-use crate::cloud::{CloudConfig, CloudError, LoginResponse, login};
+use crate::cloud::{CloudConfig, CloudError, LoginResponse, login, refresh_session};
 
 /// Environment override for the user JWT (dev/self-hosted). When set and
 /// non-empty it wins over the persisted session, matching the pre-CHG-069
@@ -31,6 +31,12 @@ pub struct UserSession {
     /// `exp` claim decoded from the JWT at save time (projection only;
     /// the cloud still verifies the signature on every call).
     pub expires_at_unix: Option<u64>,
+    /// ridge_sso refresh cookie (sliding 3d). Absent in pre-fix files.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refresh_token: Option<String>,
+    /// Account plan at last login/refresh (free/premium/trial...).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan: Option<String>,
 }
 
 impl std::fmt::Debug for UserSession {
@@ -41,6 +47,8 @@ impl std::fmt::Debug for UserSession {
             .field("user_token", &"<redacted>")
             .field("saved_at_unix", &self.saved_at_unix)
             .field("expires_at_unix", &self.expires_at_unix)
+            .field("refresh_token", &"<redacted>")
+            .field("plan", &self.plan)
             .finish()
     }
 }
@@ -53,6 +61,8 @@ impl UserSession {
             user_token: response.token.clone(),
             saved_at_unix: now_unix,
             expires_at_unix: jwt_exp(&response.token),
+            refresh_token: response.refresh_token.clone(),
+            plan: Some(response.user.plan.clone()),
         }
     }
 
@@ -151,10 +161,13 @@ impl SessionStatus {
     pub fn status_line(&self) -> String {
         match self {
             SessionStatus::EnvOverride => "已登录（RIDGE_USER_TOKEN 环境覆盖 · dev）".to_string(),
-            SessionStatus::Persisted(s) => match &s.username {
-                Some(name) => format!("已登录 · {}（{}）", s.email, name),
-                None => format!("已登录 · {}", s.email),
-            },
+            SessionStatus::Persisted(s) => {
+                let plan = s.plan.as_deref().map(|p| format!(" · {p}")).unwrap_or_default();
+                match &s.username {
+                    Some(name) => format!("已登录 · {}（{}）{plan}", s.email, name),
+                    None => format!("已登录 · {}{plan}", s.email),
+                }
+            }
             SessionStatus::Expired(s) => {
                 format!("登录已过期 · {} · 请重新登录", s.email)
             }
@@ -203,6 +216,36 @@ pub fn login_and_persist(
     Ok(session)
 }
 
+/// Resolve and, when the access token is expired (or within 60s),
+/// renew it with the persisted refresh cookie and re-persist. This is
+/// what gives a paired/logged-in machine durable access capability
+/// instead of dying 15 minutes after login.
+pub fn ensure_fresh_session(config: &CloudConfig, dir: &Path, timeout: Duration) -> SessionStatus {
+    let (status, env_token) = resolve_session_from_env(dir);
+    if env_token.is_some_and(|t| !t.trim().is_empty()) {
+        return status;
+    }
+    let session = match &status {
+        SessionStatus::Persisted(s) if !s.is_expired(now_unix() + 60) => return status,
+        SessionStatus::Persisted(s) | SessionStatus::Expired(s) => s.clone(),
+        _ => return status,
+    };
+    let Some(refresh) = session.refresh_token.clone() else {
+        return status;
+    };
+    match refresh_session(config, &refresh, timeout) {
+        Ok(response) => {
+            let renewed = UserSession::from_login(&response, now_unix());
+            if save_session(dir, &renewed).is_ok() {
+                SessionStatus::Persisted(renewed)
+            } else {
+                SessionStatus::Persisted(renewed)
+            }
+        }
+        Err(_) => status,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -233,6 +276,8 @@ mod tests {
             user_token: fake_jwt(exp),
             saved_at_unix: 100,
             expires_at_unix: Some(exp),
+            refresh_token: Some("refresh-secret".into()),
+            plan: Some("premium".into()),
         }
     }
 
@@ -272,6 +317,18 @@ mod tests {
     }
 
     #[test]
+    #[test]
+    fn pre_fix_session_file_without_refresh_still_loads() {
+        let dir = temp_dir("legacy");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(session_path(&dir),
+            r#"{"email":"a@b.c","username":"jack","user_token":"t","saved_at_unix":1,"expires_at_unix":9999999999}"#).unwrap();
+        let loaded = load_session(&dir).unwrap().unwrap();
+        assert_eq!(loaded.refresh_token, None);
+        assert_eq!(loaded.plan, None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     fn corrupt_session_file_is_honest_error() {
         let dir = temp_dir("corrupt");
         std::fs::create_dir_all(&dir).unwrap();
@@ -293,6 +350,7 @@ mod tests {
                 enabled_count: 0,
                 devices: vec![],
             },
+            refresh_token: Some("refresh-secret".into()),
         };
         let session = UserSession::from_login(&response, 100);
         assert_eq!(session.email, "jack@example.com");
