@@ -10,23 +10,31 @@ pub fn strip_ansi(input: &str) -> String {
                 Some('[') => {
                     chars.next();
                     for n in chars.by_ref() {
-                        if ('\u{40}'..='\u{7e}').contains(&n) { break; }
+                        if ('\u{40}'..='\u{7e}').contains(&n) {
+                            break;
+                        }
                     }
                 }
                 Some(']') => {
                     chars.next();
                     let mut prev = '\0';
                     for n in chars.by_ref() {
-                        if n == '\u{7}' || (prev == '\u{1b}' && n == '\\') { break; }
+                        if n == '\u{7}' || (prev == '\u{1b}' && n == '\\') {
+                            break;
+                        }
                         prev = n;
                     }
                 }
-                _ => { chars.next(); }
+                _ => {
+                    chars.next();
+                }
             }
         } else if c == '\r' {
             // CR alone: carriage return to line start; keep as newline
             // only when not part of CRLF (handled by following \n).
-            if chars.peek() != Some(&'\n') { out.push('\n'); }
+            if chars.peek() != Some(&'\n') {
+                out.push('\n');
+            }
         } else if c == '\u{8}' {
             out.pop();
         } else if !c.is_control() || c == '\n' || c == '\t' {
@@ -44,7 +52,9 @@ pub struct TerminalBuffer {
 }
 
 impl Default for TerminalBuffer {
-    fn default() -> Self { Self::new(64 * 1024) }
+    fn default() -> Self {
+        Self::new(64 * 1024)
+    }
 }
 
 impl TerminalBuffer {
@@ -68,8 +78,13 @@ impl TerminalBuffer {
     pub fn push_bytes(&mut self, bytes: &[u8]) {
         self.push_str(&String::from_utf8_lossy(bytes));
     }
-    pub fn text(&self) -> &str { &self.text }
-    pub fn clear(&mut self) { self.text.clear(); self.dropped_marked = false; }
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+    pub fn clear(&mut self) {
+        self.text.clear();
+        self.dropped_marked = false;
+    }
 }
 
 #[cfg(test)]
@@ -86,5 +101,47 @@ mod tests {
         b.push_str("echo RIDGE_REMOTE_OK\nRIDGE_REMOTE_OK\n");
         assert!(b.text().contains("RIDGE_REMOTE_OK"));
         assert!(b.dropped_marked);
+    }
+}
+
+/// Bytes a phone quick-key sends, same sequences a real keyboard
+/// produces, so vim/less/agent CLIs react exactly as on desktop.
+pub fn key_bytes(name: &str) -> Option<&'static [u8]> {
+    Some(match name {
+        "esc" => b"\x1b",
+        "tab" => b"\t",
+        "enter" => b"\r",
+        "backspace" => b"\x7f",
+        "ctrl-c" => b"\x03",
+        "ctrl-d" => b"\x04",
+        "ctrl-z" => b"\x1a",
+        "ctrl-l" => b"\x0c",
+        "ctrl-r" => b"\x12",
+        "ctrl-a" => b"\x01",
+        "ctrl-e" => b"\x05",
+        "ctrl-k" => b"\x0b",
+        "ctrl-u" => b"\x15",
+        "ctrl-w" => b"\x17",
+        "up" => b"\x1b[A",
+        "down" => b"\x1b[B",
+        "right" => b"\x1b[C",
+        "left" => b"\x1b[D",
+        "home" => b"\x1b[H",
+        "end" => b"\x1b[F",
+        "pgup" => b"\x1b[5~",
+        "pgdn" => b"\x1b[6~",
+        _ => return None,
+    })
+}
+
+#[cfg(test)]
+mod key_tests {
+    use super::key_bytes;
+    #[test]
+    fn quick_keys_match_real_keyboard() {
+        assert_eq!(key_bytes("ctrl-c"), Some(&b"\x03"[..]));
+        assert_eq!(key_bytes("up"), Some(&b"\x1b[A"[..]));
+        assert_eq!(key_bytes("esc"), Some(&b"\x1b"[..]));
+        assert_eq!(key_bytes("nope"), None);
     }
 }
