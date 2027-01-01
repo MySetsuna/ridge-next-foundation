@@ -254,7 +254,7 @@ pub mod browser {
         let (ws1, c1, s1) = (ws.clone(), ctrl.clone(), status.clone());
         let onopen = Closure::<dyn FnMut()>::new(move || {
             for f in c1.borrow().open_frames() { let _ = ws1.send_with_str(&f); }
-            s1("Connected · relay-open sent, E2EE handshake…".into());
+            s1("Connecting...".into());
         });
         ws.set_onopen(Some(onopen.as_ref().unchecked_ref()));
         onopen.forget();
@@ -267,10 +267,10 @@ pub mod browser {
                     let (frames, plains) = c2.borrow_mut().handle_text(&text, now_ms());
                     for f in frames { let _ = ws2.send_with_str(&f); }
                     if !was && c2.borrow().is_connected() {
-                        s2("E2EE established · relay echo ready".into());
+                        s2("Connected".into());
                     }
                     if let Some(d) = c2.borrow().dead_reason() {
-                        s2(format!("Relay dead: {d}"));
+                        s2(format!("Disconnected: {d}"));
                     }
                     for p in plains { p2(p); }
                 }

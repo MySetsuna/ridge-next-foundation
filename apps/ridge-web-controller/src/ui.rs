@@ -53,58 +53,26 @@ fn host_and_token() -> (String, String) {
 #[wasm_bindgen(start)]
 pub fn start() {
     let runtime = Runtime::new();
-    let status = runtime.signal("Idle · DOM terminal".to_string());
+    let status = runtime.signal("Connecting to your PC…".to_string());
     let term = runtime.signal(
-        "Ridge Next web controller\nConnect, then Echo sends real E2EE input.\n".to_string());
+        "Connecting to your PC…\n".to_string());
     let buffer = Rc::new(RefCell::new(TerminalBuffer::default()));
     buffer.borrow_mut().push_str(&term.get());
     let conn: Rc<RefCell<Option<Connection>>> = Rc::new(RefCell::new(None));
 
-    let (status_c, term_c, buffer_c, conn_c) =
-        (status.clone(), term.clone(), buffer.clone(), conn.clone());
-    let connect_btn = button()
-        .id("connect").px(12.).py(8.).rounded(6.)
-        .bg(Color(40, 90, 160, 255))
-        .child(text("Connect (WSS relay)"))
-        .on_click(move || {
+    let do_connect: Rc<dyn Fn()> = {
+        let (status_c, term_c, buffer_c, conn_c) = (status.clone(), term.clone(), buffer.clone(), conn.clone());
+        Rc::new(move || {
+            if conn_c.borrow().is_some() { return; }
             let (host, token) = host_and_token();
             let (s1, s2) = (status_c.clone(), status_c.clone());
             let (t1, b1) = (term_c.clone(), buffer_c.clone());
-            match connect(&host, &token,
-                move |msg| { s1.set(msg); },
-                move |plain| {
-                    b1.borrow_mut().push_str(&String::from_utf8_lossy(&plain));
-                    t1.set(b1.borrow().text().to_string());
-                }) {
-                Ok(c) => {
-                    // Report the pane size up front (queued until the
-                    // E2EE handshake lands) so the remote shell starts
-                    // at this window's grid, not the 120x32 default.
-                    let (cols, rows) = pane_grid();
-                    c.send_resize(cols, rows);
-                    s2.set(format!("Connecting wss://{host}/ws ..."));
-                    *conn_c.borrow_mut() = Some(c);
-                }
-                Err(_) => { s2.set("Connect failed".into()); }
+            match connect(&host, &token, move |msg| { s1.set(msg); }, move |plain| { b1.borrow_mut().push_str(&String::from_utf8_lossy(&plain)); t1.set(b1.borrow().text().to_string()); }) {
+                Ok(c) => { let (cols, rows) = pane_grid(); c.send_resize(cols, rows); s2.set("Connecting…".into()); *conn_c.borrow_mut() = Some(c); }
+                Err(_) => { s2.set("Connection failed. Refresh to retry.".into()); }
             }
-        });
-
-    let (term_e, buffer_e, conn_e, status_e) =
-        (term.clone(), buffer.clone(), conn.clone(), status.clone());
-    let echo_btn = button()
-        .id("echo").px(12.).py(8.).rounded(6.)
-        .bg(Color(50, 110, 70, 255))
-        .child(text("Echo test (E2EE)"))
-        .on_click(move || {
-            match &*conn_e.borrow() {
-                Some(c) if c.is_connected() => {
-                    buffer_e.borrow_mut().push_str("$ echo RIDGE_E2EE_OK\n");
-                    term_e.set(buffer_e.borrow().text().to_string());
-                    c.send_input(b"echo RIDGE_E2EE_OK\r");
-                }
-                _ => { status_e.set("Echo needs E2EE established first".into()); }
-            }
-        });
+        })
+    };
 
     // Real typing: one line at a time into the remote shell (Enter or
     // the Send button). Chinese IME composes in this field natively in
@@ -128,7 +96,7 @@ pub fn start() {
                     input.set(String::new());
                 }
                 _ => {
-                    status.set("Connect and wait for E2EE first".into());
+                    status.set("Still connecting, wait a moment.".into());
                 }
             }
         })
@@ -187,7 +155,6 @@ pub fn start() {
         .child(text("Ridge Next · web controller").id("title"))
         .child(text_signal(move || status.get()).id("status"))
         .child(text(format!("layout: {layout} ({width}px) · render: DOM")))
-        .child(row().gap(8.).children([connect_btn, echo_btn]))
         .child(
             text_signal(move || term.get())
                 .id("terminal")
@@ -196,6 +163,7 @@ pub fn start() {
         )
         .child(row().gap(8.).child(input_field).child(send_btn));
     let mounted = zgx_dom::mount_in_body(&runtime, view);
+    do_connect();
     zgx_dom::flush();
     std::mem::forget((runtime, mounted));
 }
