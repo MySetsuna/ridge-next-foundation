@@ -470,6 +470,9 @@ pub fn view(elapsed: Signal<f32>) -> View {
         .left(0.)
         .right(0.)
         .bottom(0.)
+        // Visual only: clicks during the splash must reach the
+        // terminal underneath so focus lands in its editor.
+        .pointer_events(false)
         .child(canvas({
             let elapsed = elapsed.clone();
             move |(w, h)| draw_frame(elapsed.get(), w, h)

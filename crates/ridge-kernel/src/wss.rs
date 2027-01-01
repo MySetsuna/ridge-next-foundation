@@ -268,6 +268,11 @@ impl WssPeer {
             return Ok(()); // fragment pending or dropped bad frame (7.2a)
         };
         let plaintext = self.e2ee.open(&sealed).map_err(|e| e.to_string())?;
+        // A whole-chunk resize frame resizes the PTY grid; it is never
+        // typed into the shell.
+        if let Some((cols, rows)) = crate::e2ee::parse_resize_frame(&plaintext) {
+            return self.bridge.resize(cols, rows).map_err(|e| e.to_string());
+        }
         // Never silently drop: bridge backpressure kills the peer with an
         // explicit reason instead of losing terminal input bytes.
         self.bridge.push_inbound(&plaintext).map_err(|e| e.to_string())

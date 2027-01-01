@@ -45,6 +45,12 @@ pub trait TerminalBridge {
     /// still be drained by the caller before teardown.
     fn on_disconnect(&mut self, reason: &str);
     fn is_disconnected(&self) -> bool;
+    /// The controller's pane changed size: resize the PTY grid to match.
+    /// Default is an honest no-op for bridges with no grid (tests); the
+    /// real PTY bridge forwards to the pseudoconsole.
+    fn resize(&mut self, _cols: u16, _rows: u16) -> Result<(), BridgeError> {
+        Ok(())
+    }
 }
 
 /// Default inbound capacity: 1 MiB of controller input is far beyond human
@@ -54,6 +60,8 @@ pub const DEFAULT_BRIDGE_CAPACITY: usize = 1024 * 1024;
 /// In-memory bridge: loopback for tests and the queue discipline the real
 /// PTY mount inherits in increment 5.
 pub struct MemoryBridge {
+    /// Last resize asked for (test evidence; no grid behind it).
+    pub last_resize: Option<(u16, u16)>,
     inbound: VecDeque<Vec<u8>>,
     inbound_bytes: usize,
     outbound: VecDeque<Vec<u8>>,
@@ -64,6 +72,7 @@ pub struct MemoryBridge {
 impl MemoryBridge {
     pub fn new(capacity: usize) -> Self {
         Self {
+            last_resize: None,
             inbound: VecDeque::new(),
             inbound_bytes: 0,
             outbound: VecDeque::new(),
@@ -127,6 +136,14 @@ impl TerminalBridge for MemoryBridge {
     fn is_disconnected(&self) -> bool {
         self.disconnect_reason.is_some()
     }
+
+    fn resize(&mut self, cols: u16, rows: u16) -> Result<(), BridgeError> {
+        if self.disconnect_reason.is_some() {
+            return Err(BridgeError::Disconnected);
+        }
+        self.last_resize = Some((cols, rows));
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -186,7 +203,12 @@ mod tests {
 use std::io::{Read, Write};
 use std::sync::{Arc, Condvar, Mutex};
 
+type ResizeHandler = Arc<dyn Fn(u16, u16) + Send + Sync>;
+
 struct PtyShared {
+    /// Set by the PTY session owner (`pty.rs`): applies a controller
+    /// resize to the real pseudoconsole. Shared across reattach handles.
+    resize_handler: Mutex<Option<ResizeHandler>>,
     inbound: Mutex<(VecDeque<Vec<u8>>, usize, bool)>, // queue, bytes, writer_dead
     inbound_cv: Condvar,
     outbound: Mutex<(VecDeque<Vec<u8>>, usize, bool)>, // queue, bytes, reader_eof
@@ -218,6 +240,7 @@ impl PtyBridge {
         W: Write + Send + 'static,
     {
         let shared = Arc::new(PtyShared {
+            resize_handler: Mutex::new(None),
             inbound: Mutex::new((VecDeque::new(), 0, false)),
             inbound_cv: Condvar::new(),
             outbound: Mutex::new((VecDeque::new(), 0, false)),
@@ -326,6 +349,12 @@ impl PtyBridge {
     /// reader/writer threads and the buffered outbound queue are shared, so
     /// output produced while disconnected is replayed by the new handle's
     /// first `drain_outbound`. The old handle stays disconnected.
+    /// Wire the session's resize sink (the pseudoconsole). Called once by
+    /// the registry right after spawn; reattach handles share it.
+    pub fn set_resize_handler(&self, handler: ResizeHandler) {
+        *self.shared.resize_handler.lock().unwrap() = Some(handler);
+    }
+
     pub fn reattach_handle(&self) -> PtyBridge {
         PtyBridge { shared: self.shared.clone(), disconnect_reason: None }
     }
@@ -370,6 +399,16 @@ impl TerminalBridge for PtyBridge {
 
     fn is_disconnected(&self) -> bool {
         self.disconnect_reason.is_some()
+    }
+
+    fn resize(&mut self, cols: u16, rows: u16) -> Result<(), BridgeError> {
+        if self.disconnect_reason.is_some() {
+            return Err(BridgeError::Disconnected);
+        }
+        if let Some(handler) = self.shared.resize_handler.lock().unwrap().clone() {
+            handler(cols, rows);
+        }
+        Ok(())
     }
 }
 

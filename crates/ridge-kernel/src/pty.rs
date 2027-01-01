@@ -33,11 +33,24 @@ pub struct PtySession {
     /// Template bridge handle: reattach clones its shared PTY state.
     bridge: Mutex<Option<PtyBridge>>,
     child: Mutex<Box<dyn portable_pty::Child + Send + Sync>>,
-    // Kept so the pseudoconsole stays open for the session's lifetime.
-    _master: Mutex<Box<dyn portable_pty::MasterPty + Send>>,
+    // Kept so the pseudoconsole stays open for the session's lifetime;
+    // shared with the bridge resize handler.
+    _master: Arc<Mutex<Box<dyn portable_pty::MasterPty + Send>>>,
+    /// Current grid size (cols, rows): starts at the spawn size and
+    /// follows controller resizes, so a reattach can re-apply its pane.
+    size: Arc<Mutex<(u16, u16)>>,
 }
 
+/// Grid a fresh remote shell starts at, until the controller's first
+/// resize frame says what its pane actually is.
+pub const DEFAULT_COLS: u16 = 120;
+pub const DEFAULT_ROWS: u16 = 32;
+
 impl PtySession {
+    pub fn size(&self) -> (u16, u16) {
+        *self.size.lock().unwrap()
+    }
+
     pub fn is_alive(&self) -> bool {
         matches!(self.child.lock().unwrap().try_wait(), Ok(None))
     }
@@ -57,6 +70,16 @@ impl PtyRegistry {
 
     pub fn session_count(&self) -> usize {
         self.sessions.lock().unwrap().len()
+    }
+
+    /// Current grid size of a retained session, if it exists.
+    pub fn session_size(&self, identity: &str) -> Option<(u16, u16)> {
+        self.sessions
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|s| s.identity == identity)
+            .map(|s| s.size())
     }
 
     pub fn live_count(&self) -> usize {
@@ -113,7 +136,12 @@ impl PtyRegistry {
         let mut parts = command_line.split_whitespace();
         let program = parts.next().ok_or("empty PTY command")?;
         let pair = native_pty_system()
-            .openpty(PtySize { rows: 32, cols: 120, pixel_width: 0, pixel_height: 0 })
+            .openpty(PtySize {
+                rows: DEFAULT_ROWS,
+                cols: DEFAULT_COLS,
+                pixel_width: 0,
+                pixel_height: 0,
+            })
             .map_err(|e| format!("openpty: {e}"))?;
         let mut cmd = CommandBuilder::new(program);
         cmd.args(parts);
@@ -125,12 +153,33 @@ impl PtyRegistry {
         let reader = pair.master.try_clone_reader().map_err(|e| format!("pty reader: {e}"))?;
         let writer = pair.master.take_writer().map_err(|e| format!("pty writer: {e}"))?;
         let bridge = PtyBridge::new(reader, writer, DEFAULT_BRIDGE_CAPACITY);
+        let master: Arc<Mutex<Box<dyn portable_pty::MasterPty + Send>>> =
+            Arc::new(Mutex::new(pair.master));
+        let size = Arc::new(Mutex::new((DEFAULT_COLS, DEFAULT_ROWS)));
+        // Controller pane resizes land on the real pseudoconsole; the
+        // shell reflows (ConPTY notifies it) instead of staying 120x32.
+        {
+            let master = master.clone();
+            let size = size.clone();
+            bridge.set_resize_handler(Arc::new(move |cols: u16, rows: u16| {
+                let applied = master.lock().unwrap().resize(PtySize {
+                    rows,
+                    cols,
+                    pixel_width: 0,
+                    pixel_height: 0,
+                });
+                if applied.is_ok() {
+                    *size.lock().unwrap() = (cols, rows);
+                }
+            }));
+        }
         let session = Arc::new(PtySession {
             cid: cid.to_string(),
             identity: identity.to_string(),
             command: command_line.to_string(),
             child: Mutex::new(child),
-            _master: Mutex::new(pair.master),
+            _master: master,
+            size,
             bridge: Mutex::new(Some(bridge.reattach_handle())),
         });
         self.sessions.lock().unwrap().push(session);
@@ -209,6 +258,43 @@ mod tests {
         assert!(bridge.is_disconnected());
         // Session retained after disconnect (disconnect ≠ kill).
         assert_eq!(registry.session_count(), 1);
+    }
+
+    #[test]
+    fn controller_resize_reaches_the_real_pty() {
+        let registry = PtyRegistry::new();
+        // Interactive shell: after the resize, asking it for its window
+        // width must report the new grid, not the 120 spawn default.
+        let command = if cfg!(windows) {
+            "powershell.exe -NoLogo -ExecutionPolicy RemoteSigned"
+        } else {
+            "/bin/sh"
+        };
+        let mut bridge = registry.spawn_bridge("c-resize", command).unwrap();
+        assert_eq!(registry.session_size("c-resize"), Some((120, 32)));
+        bridge.resize(64, 20).unwrap();
+        assert_eq!(registry.session_size("c-resize"), Some((64, 20)));
+        let ask: &[u8] = if cfg!(windows) {
+            b"echo RIDGE_COLS=$($Host.UI.RawUI.WindowSize.Width)\r"
+        } else {
+            b"echo RIDGE_COLS=$(tput cols)\r"
+        };
+        bridge.push_inbound(ask).unwrap();
+        let mut seen = Vec::new();
+        for _ in 0..240 {
+            for chunk in bridge.drain_outbound() {
+                seen.extend_from_slice(&chunk);
+            }
+            if String::from_utf8_lossy(&seen).contains("RIDGE_COLS=64") {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
+        assert!(
+            String::from_utf8_lossy(&seen).contains("RIDGE_COLS=64"),
+            "shell did not see the resized grid, got: {:?}",
+            String::from_utf8_lossy(&seen)
+        );
     }
 
     #[test]

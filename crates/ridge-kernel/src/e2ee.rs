@@ -351,6 +351,37 @@ impl Reassembler {
     }
 }
 
+// ---- Terminal resize control frame (controller -> host) ----
+//
+// The decrypted stream is otherwise bare terminal bytes, so a resize rides
+// as one whole private OSC sequence in its own plaintext chunk:
+// `ESC ] 777 ; ridge-resize ; <cols> ; <rows> BEL`. The host intercepts a
+// chunk that is exactly this frame and resizes the PTY instead of typing
+// it into the shell. A user typing the same bytes by hand sends them mixed
+// with other input (or the shell never sees them), so this cannot be
+// triggered from the keyboard in practice. Sizes are clamped to a sane
+// terminal range; anything outside is not a resize frame.
+
+/// Largest/smallest grid a controller may ask for.
+pub const RESIZE_COLS: std::ops::RangeInclusive<u16> = 10..=500;
+pub const RESIZE_ROWS: std::ops::RangeInclusive<u16> = 3..=200;
+
+pub fn resize_frame(cols: u16, rows: u16) -> Vec<u8> {
+    let cols = cols.clamp(*RESIZE_COLS.start(), *RESIZE_COLS.end());
+    let rows = rows.clamp(*RESIZE_ROWS.start(), *RESIZE_ROWS.end());
+    format!("\u{1b}]777;ridge-resize;{cols};{rows}\u{7}").into_bytes()
+}
+
+/// Parse a whole-chunk resize frame; `None` for ordinary terminal input.
+pub fn parse_resize_frame(bytes: &[u8]) -> Option<(u16, u16)> {
+    let text = std::str::from_utf8(bytes).ok()?;
+    let body = text.strip_prefix("\u{1b}]777;ridge-resize;")?.strip_suffix('\u{7}')?;
+    let (cols, rows) = body.split_once(';')?;
+    let cols: u16 = cols.parse().ok()?;
+    let rows: u16 = rows.parse().ok()?;
+    (RESIZE_COLS.contains(&cols) && RESIZE_ROWS.contains(&rows)).then_some((cols, rows))
+}
+
 // ---- §7.4 trusted-controller grant decision core ----
 
 /// Grant TTL: 24 hours (§7.4).
@@ -518,5 +549,20 @@ mod tests {
         assert!(!decide_trusted(false, Some(now), now, false));
         assert!(!decide_trusted(true, Some(now), now, true), "ban ignores grant");
         assert_ne!(grant_key_hash(&ctrl_pub), grant_key_hash(&[2u8; 32]));
+    }
+
+    #[test]
+    fn resize_frame_roundtrip_and_rejects_plain_input() {
+        assert_eq!(parse_resize_frame(&resize_frame(96, 28)), Some((96, 28)));
+        // Clamped on encode, rejected on decode when out of range.
+        assert_eq!(parse_resize_frame(&resize_frame(9999, 1)), Some((500, 3)));
+        assert_eq!(parse_resize_frame(b"\x1b]777;ridge-resize;9;28\x07"), None);
+        assert_eq!(parse_resize_frame(b"\x1b]777;ridge-resize;96;201\x07"), None);
+        // Ordinary input, and a frame mixed with typing, are not resizes.
+        assert_eq!(parse_resize_frame(b"echo hi\r"), None);
+        let mut mixed = resize_frame(96, 28);
+        mixed.extend_from_slice(b"ls\r");
+        assert_eq!(parse_resize_frame(&mixed), None);
+        assert_eq!(parse_resize_frame(b"\x1b]0;title\x07"), None);
     }
 }

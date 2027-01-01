@@ -6,7 +6,9 @@
 use std::collections::{BTreeMap, VecDeque};
 
 use base64::Engine;
-use ridge_kernel::e2ee::{decode_pubkey_b64, fragment, E2eeSession, Reassembler, Role};
+use ridge_kernel::e2ee::{
+    decode_pubkey_b64, fragment, resize_frame, E2eeSession, Reassembler, Role,
+};
 
 pub fn signaling_url(host: &str, token: &str) -> String {
     if token.is_empty() {
@@ -73,6 +75,13 @@ impl RelayController {
         self.opened && self.e2ee.is_established() && self.dead.is_none()
     }
     pub fn dead_reason(&self) -> Option<&str> { self.dead.as_deref() }
+
+    /// Queue a pane-size report. It rides as its own plaintext chunk so
+    /// the host can tell it apart from typing; queued before the E2EE
+    /// handshake finishes, it flushes right after, ahead of later input.
+    pub fn send_resize(&mut self, cols: u16, rows: u16, now_ms: u64) -> Vec<String> {
+        self.send_input(&resize_frame(cols, rows), now_ms)
+    }
 
     pub fn send_input(&mut self, bytes: &[u8], now_ms: u64) -> Vec<String> {
         if self.dead.is_some() { return Vec::new(); }
@@ -219,6 +228,11 @@ pub mod browser {
                 let _ = self.ws.send_with_str(&f);
             }
         }
+        pub fn send_resize(&self, cols: u16, rows: u16) {
+            for f in self.ctrl.borrow_mut().send_resize(cols, rows, now_ms()) {
+                let _ = self.ws.send_with_str(&f);
+            }
+        }
         pub fn is_connected(&self) -> bool { self.ctrl.borrow().is_connected() }
     }
 
@@ -330,6 +344,16 @@ mod tests {
         let mut re = Reassembler::new();
         let sealed = re.push(&wire).unwrap();
         assert_eq!(host.open(&sealed).unwrap(), b"echo RIDGE_E2EE_OK\r");
+        // Resize rides as its own chunk the host parses, not as typing.
+        let frames = ctrl.send_resize(64, 20, 0);
+        assert_eq!(frames.len(), 1);
+        let (_, wire) = parse_data(&frames[0]);
+        let mut re = Reassembler::new();
+        let sealed = re.push(&wire).unwrap();
+        assert_eq!(
+            ridge_kernel::e2ee::parse_resize_frame(&host.open(&sealed).unwrap()),
+            Some((64, 20))
+        );
         // Host -> controller reply.
         let sealed = host.seal(b"RIDGE_E2EE_OK\r\n").unwrap();
         let wire = fragment(&sealed, 1).remove(0);

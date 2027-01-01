@@ -6,6 +6,12 @@
 //! palette with the §3.5/§4.2 key table, and structure persistence through
 //! `ridge-core::layout` (load on start per §3.6, save on close).
 
+// GUI subsystem on Windows: without this, launching the desktop also
+// opens a console window that takes keyboard focus, so letters typed
+// after launch go to the console instead of the terminal editor.
+// Redirected stdout (smoke scripts) still receives the log lines.
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
 mod chrome;
 mod components;
 mod conpty;
@@ -396,6 +402,8 @@ fn build(cx: &mut zgx_desktop::WindowContext) {
     let (login_tx, login_rx) = std::sync::mpsc::channel::<(String, String)>();
     // Share intents (CHG-070): panel form -> kernel share thread.
     let (share_tx, share_rx) = std::sync::mpsc::channel::<(String, String, String)>();
+    // Pairing intents: panel device-name form -> kernel bind thread.
+    let (pair_tx, pair_rx) = std::sync::mpsc::channel::<String>();
     // Remote terminal input (CHG-070): panel line -> live controller
     // session input channel (set by the controller thread per session).
     let remote_input_slot: std::sync::Arc<
@@ -484,6 +492,18 @@ fn build(cx: &mut zgx_desktop::WindowContext) {
                 Err(err) => format!("凭据文件异常（{err}）· 未配对"),
             },
         ),
+        paired: ui.signal(
+            ridge_kernel::cloud::load_credentials(&desktop_kernel_dir)
+                .map(|creds| creds.is_some())
+                .unwrap_or(false),
+        ),
+        pair_device: ui.signal(ridge_kernel::cloud::default_device_name(
+            &std::env::var("COMPUTERNAME").unwrap_or_default(),
+        )),
+        pair_status: ui.signal(String::new()),
+        on_pair: Rc::new(move |device: String| {
+            let _ = pair_tx.send(device);
+        }),
         signal_status: ui.signal(ridge_kernel::signaling::signal_status_line(
             &ridge_kernel::signaling::HostState::NotEnrolled,
         )),
@@ -653,63 +673,155 @@ fn build(cx: &mut zgx_desktop::WindowContext) {
     // machine online as host on the tenant signaling WS; without pairing
     // it honestly does not connect. The kernel thread owns the socket,
     // heartbeat and reconnect; the panel only projects state lines.
+    // Starting is once-only and callable later: pairing from the panel
+    // starts the host in the same run, no restart needed.
+    let (signal_tx, signal_rx) = std::sync::mpsc::channel::<String>();
+    let start_host: std::sync::Arc<
+        dyn Fn(ridge_kernel::cloud::Credentials) + Send + Sync,
+    > = {
+        let tx = signal_tx.clone();
+        let gate = gate_public_flag.clone();
+        let started = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        std::sync::Arc::new(move |creds: ridge_kernel::cloud::Credentials| {
+            if started.swap(true, std::sync::atomic::Ordering::SeqCst) {
+                return;
+            }
+            let tx_state = tx.clone();
+            let tx_note = tx.clone();
+            let gate = gate.clone();
+            std::thread::spawn(move || {
+                // CHG-068 linkage: signaling loop drives RtcHost; each
+                // controller mounts a kernel PTY session (disconnect
+                // retains it in the registry, never kills the shell).
+                let registry = std::sync::Arc::new(ridge_kernel::pty::PtyRegistry::new());
+                let factory_registry = registry.clone();
+                let config = ridge_kernel::cloud::CloudConfig::from_env();
+                // CHG-070 reattach: controllers of this account share
+                // one retained identity session; reconnect replays
+                // buffered output instead of spawning a fresh shell.
+                let identity = format!("{}-controller", creds.username);
+                ridge_kernel::signaling::run_host_rtc_gated(
+                    &creds,
+                    &config,
+                    Box::new(move |cid: &str| {
+                        factory_registry
+                            .spawn_or_reattach(
+                                &identity,
+                                cid,
+                                &ridge_kernel::pty::default_shell_command(),
+                            )
+                            .map(|(bridge, _reattached)| bridge)
+                    }),
+                    gate,
+                    move |state| {
+                        let _ =
+                            tx_state.send(ridge_kernel::signaling::signal_status_line(state));
+                    },
+                    move |note| {
+                        let _ = tx_note.send(note);
+                    },
+                );
+            });
+        })
+    };
     {
         let signal_status = remote_state.signal_status.clone();
-        let (tx, rx) = std::sync::mpsc::channel::<String>();
+        let dir = desktop_kernel_dir.clone();
+        match ridge_kernel::cloud::load_credentials(&dir) {
+            Ok(Some(creds)) => start_host(creds),
+            Ok(None) => {
+                let _ = signal_tx.send(ridge_kernel::signaling::signal_status_line(
+                    &ridge_kernel::signaling::HostState::NotEnrolled,
+                ));
+            }
+            Err(err) => {
+                let _ = signal_tx.send(format!("信令未连接 · 凭据文件异常（{err}）"));
+            }
+        }
+        cx.tasks.spawn(async move {
+            loop {
+                match signal_rx.try_recv() {
+                    Ok(line) => {
+                        signal_status.set(line);
+                    }
+                    Err(std::sync::mpsc::TryRecvError::Empty) => {
+                        zgx::timer::sleep(std::time::Duration::from_millis(200)).await;
+                    }
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => break,
+                }
+            }
+        });
+    }
+
+    // Pairing thread: panel device name -> bind this machine with the
+    // logged-in account, persist the device credentials, then start
+    // the host loop above in the same run. Every failure is a visible
+    // line; nothing is marked paired until credentials are on disk.
+    {
+        let pair_status = remote_state.pair_status.clone();
+        let account_status = remote_state.account_status.clone();
+        let paired = remote_state.paired.clone();
+        let shared_auth = shared_auth.clone();
+        let start_host = start_host.clone();
+        let (result_tx, result_rx) =
+            std::sync::mpsc::channel::<(bool, String, String)>();
         std::thread::spawn(move || {
+            let config = ridge_kernel::cloud::CloudConfig::from_env();
             let dir =
                 ridge_kernel::cloud::kernel_data_dir(ridge_kernel::cloud::KernelEntry::Desktop);
-            match ridge_kernel::cloud::load_credentials(&dir) {
-                Ok(Some(creds)) => {
-                    let tx_state = tx.clone();
-                    let tx_note = tx.clone();
-                    // CHG-068 linkage: signaling loop drives RtcHost; each
-                    // controller mounts a kernel PTY session (disconnect
-                    // retains it in the registry, never kills the shell).
-                    let registry = std::sync::Arc::new(ridge_kernel::pty::PtyRegistry::new());
-                    let factory_registry = registry.clone();
-                    let config = ridge_kernel::cloud::CloudConfig::from_env();
-                    // CHG-070 reattach: controllers of this account share
-                    // one retained identity session; reconnect replays
-                    // buffered output instead of spawning a fresh shell.
-                    let identity = format!("{}-controller", creds.username);
-                    ridge_kernel::signaling::run_host_rtc_gated(
-                        &creds,
-                        &config,
-                        Box::new(move |cid: &str| {
-                            factory_registry
-                                .spawn_or_reattach(
-                                    &identity,
-                                    cid,
-                                    &ridge_kernel::pty::default_shell_command(),
-                                )
-                                .map(|(bridge, _reattached)| bridge)
-                        }),
-                        gate_public_flag.clone(),
-                        move |state| {
-                            let _ =
-                                tx_state.send(ridge_kernel::signaling::signal_status_line(state));
-                        },
-                        move |note| {
-                            let _ = tx_note.send(note);
-                        },
-                    );
-                }
-                Ok(None) => {
-                    let _ = tx.send(ridge_kernel::signaling::signal_status_line(
-                        &ridge_kernel::signaling::HostState::NotEnrolled,
+            while let Ok(device) = pair_rx.recv() {
+                let token = shared_auth
+                    .lock()
+                    .ok()
+                    .and_then(|auth| auth.as_ref().map(|(token, _)| token.clone()));
+                let Some(token) = token else {
+                    let _ = result_tx.send((
+                        false,
+                        String::new(),
+                        "绑定失败：登录已过期，请重新登录后再绑定".to_string(),
                     ));
-                }
-                Err(err) => {
-                    let _ = tx.send(format!("信令未连接 · 凭据文件异常（{err}）"));
+                    continue;
+                };
+                let bound = ridge_kernel::cloud::bind_device(
+                    &config,
+                    &token,
+                    &device,
+                    std::time::Duration::from_secs(10),
+                )
+                .and_then(|bind| {
+                    let creds = ridge_kernel::cloud::Credentials::from(&bind);
+                    ridge_kernel::cloud::save_credentials(&dir, &creds).map(|()| creds)
+                });
+                match bound {
+                    Ok(creds) => {
+                        let line = ridge_kernel::cloud::account_status_line(Some(&creds));
+                        let entry = creds.public_entry.clone();
+                        start_host(creds);
+                        let _ = result_tx.send((
+                            true,
+                            line,
+                            format!("绑定成功 · 公网入口 {entry} · 打开公网开关即可被连接"),
+                        ));
+                    }
+                    Err(err) => {
+                        let _ = result_tx.send((
+                            false,
+                            String::new(),
+                            format!("绑定失败（{err}）· 设备名可能已被占用，换一个再试"),
+                        ));
+                    }
                 }
             }
         });
         cx.tasks.spawn(async move {
             loop {
-                match rx.try_recv() {
-                    Ok(line) => {
-                        signal_status.set(line);
+                match result_rx.try_recv() {
+                    Ok((ok, account_line, pair_line)) => {
+                        if ok {
+                            paired.set(true);
+                            account_status.set(account_line);
+                        }
+                        pair_status.set(pair_line);
                     }
                     Err(std::sync::mpsc::TryRecvError::Empty) => {
                         zgx::timer::sleep(std::time::Duration::from_millis(200)).await;
@@ -2201,19 +2313,76 @@ fn build(cx: &mut zgx_desktop::WindowContext) {
 
     let view = cx.render(root);
 
-    // Keyboard shortcuts need a focused node. Prefer the active terminal (the
-    // primary surface); fall back to the workspace-dropdown anchor when the
-    // active tab is a view.
+    // Terminal focus must land on the terminal's hidden editor, never
+    // its root node: root focus drops IME composition (zgx guide §5),
+    // so letters typed with a Chinese IME never reach the shell. The
+    // editor only exists once the terminal branch mounts, and the
+    // splash overlay sits on top for the first ~1.45s, so focus is
+    // asserted after the splash finishes, through `Terminal::focus`
+    // (which focuses the editor), not by focusing the root node.
+    // `last_terminal` remembers which pane the user last selected so
+    // closing an overlay returns focus to that terminal.
+    let last_terminal: Rc<RefCell<String>> = Rc::new(RefCell::new(String::new()));
     {
-        let term1 = pane1_selected.with_untracked(|s| s.clone());
-        let term2 = pane2_selected.with_untracked(|s| s.clone());
-        let node = view
-            .find(&format!("term-{term1}"))
-            .or_else(|| view.find(&format!("term-{term2}")))
-            .or_else(|| view.find("ws-more"));
-        if let Some(node) = node {
-            cx.ui.input.focus(&cx.ui.scene, Some(node));
-        }
+        let terminals = terminals.clone();
+        let splash_done = splash_done.clone();
+        let pane1_selected = pane1_selected.clone();
+        let pane2_selected = pane2_selected.clone();
+        let last_terminal = last_terminal.clone();
+        cx.tasks.spawn(async move {
+            // Wait out the splash (bounded, so a stuck splash cannot
+            // leave the terminal unfocused forever).
+            for _ in 0..50 {
+                if splash_done.get() {
+                    break;
+                }
+                zgx::timer::sleep(Duration::from_millis(100)).await;
+            }
+            zgx::timer::sleep(Duration::from_millis(60)).await;
+            let candidates = [
+                last_terminal.borrow().clone(),
+                pane1_selected.with_untracked(|s| s.clone()),
+                pane2_selected.with_untracked(|s| s.clone()),
+            ];
+            for id in candidates {
+                if id.is_empty() {
+                    continue;
+                }
+                if let Some(session) = terminals.borrow().get(&id) {
+                    session.term.focus();
+                    println!("FOCUS terminal {id}");
+                    break;
+                }
+            }
+        });
+    }
+    // Closing the remote panel or the command palette returns focus to
+    // the last terminal: both steal it while open, and without this
+    // the shell silently stops taking letters after they close.
+    {
+        let terminals = terminals.clone();
+        let last_terminal = last_terminal.clone();
+        let tasks = cx.tasks.clone();
+        let node = view.node();
+        let remote_mounted = remote_state.fade.mounted();
+        let palette_open = palette_open.clone();
+        cx.ui.bind(node, move || {
+            let overlay_open = remote_mounted.get() || palette_open.get();
+            if overlay_open {
+                return;
+            }
+            let id = last_terminal.borrow().clone();
+            if id.is_empty() {
+                return;
+            }
+            let terminals = terminals.clone();
+            tasks.spawn(async move {
+                zgx::timer::sleep(Duration::from_millis(60)).await;
+                if let Some(session) = terminals.borrow().get(&id) {
+                    session.term.focus();
+                }
+            });
+        });
     }
 
     // E2E hook (CHG-048): focus a named node so the visual regression can
@@ -2243,6 +2412,7 @@ fn build(cx: &mut zgx_desktop::WindowContext) {
         let ws_node = view.find("ws-more");
         for selected in [pane1_selected.clone(), pane2_selected.clone()] {
             let terminals = terminals.clone();
+            let last_terminal = last_terminal.clone();
             let tasks = cx.tasks.clone();
             let scene = cx.ui.scene.clone();
             let input = cx.ui.input.clone();
@@ -2253,6 +2423,7 @@ fn build(cx: &mut zgx_desktop::WindowContext) {
                     return;
                 }
                 let terminals = terminals.clone();
+                let last_terminal = last_terminal.clone();
                 let tasks = tasks.clone();
                 let scene = scene.clone();
                 let input = input.clone();
@@ -2262,6 +2433,9 @@ fn build(cx: &mut zgx_desktop::WindowContext) {
                         session.term.focus();
                         true
                     });
+                    if focused {
+                        *last_terminal.borrow_mut() = id.clone();
+                    }
                     if !focused && let Some(ws_node) = ws_node {
                         input.focus(&scene, Some(ws_node));
                     }

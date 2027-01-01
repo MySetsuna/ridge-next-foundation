@@ -109,6 +109,30 @@ pub fn validate_device_name(device: &str) -> Result<(), CloudError> {
     }
 }
 
+/// A valid device name derived from the machine name, for pre-filling
+/// the desktop pairing form: lowercase, anything outside `[a-z0-9-]`
+/// becomes a hyphen, runs collapse, edges trim, 3..=30 chars. Falls
+/// back to `home-pc` when nothing usable remains.
+pub fn default_device_name(machine: &str) -> String {
+    let mut out = String::new();
+    for c in machine.chars() {
+        let c = c.to_ascii_lowercase();
+        if c.is_ascii_lowercase() || c.is_ascii_digit() {
+            out.push(c);
+        } else if !out.is_empty() && !out.ends_with('-') {
+            out.push('-');
+        }
+    }
+    let mut name = out.trim_matches('-').to_string();
+    name.truncate(30);
+    let name = name.trim_end_matches('-').to_string();
+    if validate_device_name(&name).is_ok() {
+        name
+    } else {
+        "home-pc".to_string()
+    }
+}
+
 #[derive(Debug)]
 pub enum CloudError {
     Config(String),
@@ -760,5 +784,15 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         // Desktop/CLI data directories are isolated (pattern A).
         assert_ne!(kernel_data_dir(KernelEntry::Desktop), kernel_data_dir(KernelEntry::Cli));
+    }
+
+    #[test]
+    fn default_device_name_is_always_bindable() {
+        assert_eq!(default_device_name("WIN-E3T2907OD78"), "win-e3t2907od78");
+        assert_eq!(default_device_name("My PC (home)"), "my-pc-home");
+        assert_eq!(default_device_name("---"), "home-pc");
+        assert_eq!(default_device_name("ab"), "home-pc");
+        let long = default_device_name(&"a".repeat(60));
+        assert!(validate_device_name(&long).is_ok(), "{long}");
     }
 }

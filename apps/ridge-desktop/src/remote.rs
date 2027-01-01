@@ -56,6 +56,15 @@ pub struct RemoteState {
     /// entry from persisted credentials, or the honest not-enrolled stage.
     /// Never carries the device token.
     pub account_status: Signal<String>,
+    /// Whether this machine is paired (device credentials on disk).
+    /// A paired host may open the public gate even when the login
+    /// session has expired: the device token is what the host uses.
+    pub paired: Signal<bool>,
+    /// Pairing form: device name to bind this machine as, the honest
+    /// result line, and the intent sink to the kernel thread.
+    pub pair_device: Signal<String>,
+    pub pair_status: Signal<String>,
+    pub on_pair: Rc<dyn Fn(String)>,
     /// Kernel signaling projection (CHG-066): host WS state line from
     /// ridge-kernel; not-enrolled reads honestly, never fabricated online.
     pub signal_status: Signal<String>,
@@ -679,6 +688,69 @@ fn qr_section(state: &RemoteState) -> View {
 /// The accept (入站) tab: dual gates as preferences beside the honest
 /// service status, QR enrollment labeled at-generation-time, and the
 /// device/connection groups with honest empty states.
+/// Pairing this machine (the missing desktop entry): logged in and not
+/// yet paired shows the device-name form; paired shows the bound
+/// identity and public entry. The kernel thread does the bind and
+/// starts the host loop, so no restart is needed after pairing.
+fn pair_section(state: &RemoteState) -> View {
+    let paired = state.paired.with_untracked(|p| *p);
+    let account_status = state.account_status.clone();
+    let pair_status = state.pair_status.clone();
+    let mut card = column()
+        .w_full()
+        .gap(tok::space::S4 as f32)
+        .p(tok::space::S5 as f32)
+        .rounded(tok::radius::LG as f32)
+        .bg(rgba(tok_rgb_alpha(tok::state::HOVER)))
+        .border(1.)
+        .border_color(rgb(tok_rgb(tok::color::BORDER_DEFAULT)))
+        .child(heading("本机配对"));
+    if paired {
+        card = card
+            .child({
+                text_signal(move || account_status.get())
+                    .text_size(tok::font::UI_SIZE_XS as f32)
+                    .text_color(rgb(tok_rgb(tok::color::FG_MUTED)))
+            })
+            .child(note("打开下方公网开关后，用公网入口在浏览器登录即可连接本机终端"));
+    } else if !logged_in(state) {
+        card = card.child(note("先在上方登录账号，再把本机绑定为一台设备，获得公网入口"));
+    } else {
+        let device = state.pair_device.clone();
+        let device_submit = state.pair_device.clone();
+        let on_pair = state.on_pair.clone();
+        card = card
+            .child(note("给本机起个设备名（小写字母、数字和连字符），绑定后获得公网入口"))
+            .child(
+                row()
+                    .w_full()
+                    .gap(tok::space::S4 as f32)
+                    .items_center()
+                    .child(input("设备名，如 home-pc", device, true))
+                    .child(
+                        button()
+                            .h(30.)
+                            .px(tok::space::S5 as f32)
+                            .rounded(tok::radius::MD as f32)
+                            .bg(rgba(tok_rgb_alpha(tok::state::SELECTED)))
+                            .child(text("绑定本机").text_size(tok::font::UI_SIZE_SM as f32))
+                            .on_click(move || {
+                                let name =
+                                    device_submit.with_untracked(|d| d.trim().to_string());
+                                if !name.is_empty() {
+                                    on_pair(name);
+                                }
+                            }),
+                    ),
+            );
+    }
+    card.child({
+        text_signal(move || pair_status.get())
+            .text_size(tok::font::UI_SIZE_XS as f32)
+            .text_color(rgb(tok_rgb(tok::color::FG_MUTED)))
+    })
+}
+
 fn accept_tab(state: &RemoteState) -> View {
     let gate_lan = state.gate_lan.clone();
     let gate_public = state.gate_public.clone();
@@ -686,6 +758,7 @@ fn accept_tab(state: &RemoteState) -> View {
         .w_full()
         .gap(tok::space::S4 as f32)
         .child(login_section(state))
+        .child(pair_section(state))
         .child(
             column()
                 .w_full()
@@ -737,7 +810,12 @@ fn accept_tab(state: &RemoteState) -> View {
                                         .child(heading("公网允许接入"))
                                         .child(note("ridge-cloud 登录 → 信令 · E2EE 就绪")),
                                 )
-                                .child(checkbox("允许", gate_public).remote_gate(logged_in(state))),
+                                .child(
+                                    checkbox("允许", gate_public).remote_gate(
+                                        logged_in(state)
+                                            || state.paired.with_untracked(|p| *p),
+                                    ),
+                                ),
                         ),
                 )
                 .child({
@@ -882,11 +960,13 @@ pub fn remote_panel(state: RemoteState) -> View {
                         {
                             let accept = state.accept.clone();
                             let account = state.account.clone();
-                            move || (accept.get(), account.get().logged_in)
+                            let paired = state.paired.clone();
+                            move || (accept.get(), account.get().logged_in, paired.get())
                         },
                         {
                             let state = state.clone();
-                            move |(is_accept, _logged_in): (bool, bool), _cx: &mut Context| {
+                            move |(is_accept, _logged_in, _paired): (bool, bool, bool),
+                                  _cx: &mut Context| {
                                 let body = if is_accept {
                                     accept_tab(&state)
                                 } else {
