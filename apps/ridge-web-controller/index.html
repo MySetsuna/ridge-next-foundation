@@ -29,6 +29,6 @@ div:has(>#terminal-input){display:flex!important;width:100%!important;gap:8px}
 <script type="module">
 import init from "./pkg/ridge_web_controller.js";
 init("./pkg/ridge_web_controller_bg.wasm");
-const t=setInterval(()=>{const i=document.getElementById("terminal-input");if(i){i.placeholder="输入命令，点发送";i.style.flex="1 1 auto";i.style.width="100%";i.style.minWidth="0";clearInterval(t)}},200);
+const t=setInterval(()=>{const i=document.getElementById("terminal-input");if(i){i.placeholder="输入命令，点发送";i.style.flex="1 1 auto";i.style.width="100%";i.style.minWidth="0";i.setAttribute("enterkeyhint","send");i.setAttribute("autocomplete","off");i.setAttribute("autocapitalize","off");i.setAttribute("spellcheck","false");i.addEventListener("keydown",e=>{if(e.key==="Enter"&&!e.isComposing&&e.keyCode!==229){e.preventDefault();const b=document.getElementById("send");if(b)b.click();}});clearInterval(t)}},200);
 </script>
 </body></html>

@@ -9,7 +9,6 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use wasm_bindgen::prelude::*;
 use zgx::compose::{button, column, row, text, text_input, text_signal};
-use zgx::input::{EventPhase, InputEvent, Key};
 use zgx::reactive::Runtime;
 use zgx::scene::Color;
 use zgx::style::Styled;
@@ -133,6 +132,23 @@ fn redirect_to_login(host: &str) -> bool {
     }
     let href = window.location().href().unwrap_or_default();
     window.location().set_href(&login_redirect_url(host, &href)).is_ok()
+}
+
+/// What the user actually sees in the input box. Read at send time so a
+/// line still composing (Chinese IME) or not yet synced into the signal
+/// is sent as shown, never as an empty line.
+fn dom_input_value() -> Option<String> {
+    let el = web_sys::window()?.document()?.get_element_by_id("terminal-input")?;
+    js_sys::Reflect::get(&el, &"value".into()).ok()?.as_string()
+}
+
+fn clear_dom_input() {
+    if let Some(el) = web_sys::window()
+        .and_then(|w| w.document())
+        .and_then(|d| d.get_element_by_id("terminal-input"))
+    {
+        let _ = js_sys::Reflect::set(&el, &"value".into(), &"".into());
+    }
 }
 
 fn scroll_terminal() {
@@ -304,7 +320,10 @@ pub fn start() {
             hist_idx.clone(),
         );
         Rc::new(move || {
-            let line = input.get();
+            let line = match dom_input_value() {
+                Some(v) if !v.is_empty() => v,
+                _ => input.get(),
+            };
             match &*conn.borrow() {
                 Some(c) if c.is_connected() => {
                     buffer.borrow_mut().push_str(&format!("$ {line}\n"));
@@ -315,6 +334,7 @@ pub fn start() {
                         hist_idx.set(history.borrow().len());
                     }
                     input.set(String::new());
+                    clear_dom_input();
                     scroll_terminal();
                 }
                 _ => {
@@ -334,21 +354,11 @@ pub fn start() {
             .child(text("发送"))
             .on_click(move || send_line())
     };
-    let input_field = {
-        let send_line = send_line.clone();
-        text_input("输入命令，点发送或按回车", input.clone()).id("terminal-input").grow().on_event(
-            move |cx| {
-                if cx.phase == EventPhase::Bubble {
-                    return;
-                }
-                if let InputEvent::KeyDown { key: Key::Enter, .. } = &cx.event {
-                    send_line();
-                    cx.prevent_default();
-                    cx.stop_propagation();
-                }
-            },
-        )
-    };
+    // No on_event here: zgx-dom marks a listened element with the
+    // same slot its contenteditable editor uses, so typing into this
+    // plain input gets preventDefaulted and never reaches the signal
+    // (send then echoes only "$ " + newline). Enter is in index.html.
+    let input_field = text_input("输入命令，点发送或按回车", input.clone()).id("terminal-input").grow();
     // Follow the window: every resize re-reports the grid so the remote
     // shell reflows with the pane instead of staying at the first size.
     {
