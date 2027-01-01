@@ -85,6 +85,21 @@ pub fn pane_split_label(vertical: bool) -> &'static str {
     if vertical { "上方高度" } else { "左侧宽度" }
 }
 
+/// Which terminal takes keyboard focus when the splash finishes: the
+/// last terminal the user selected, else the first pane's selection,
+/// else the second pane's. Empty ids and ids whose session does not
+/// exist (a restored tab that never mounted) are skipped, so focus
+/// never lands on a dead id and silently eats every letter. Pure so
+/// the choice is testable without a foreground window.
+pub fn startup_focus_target<'a>(
+    candidates: [&'a str; 3],
+    session_exists: impl Fn(&str) -> bool,
+) -> Option<&'a str> {
+    candidates
+        .into_iter()
+        .find(|id| !id.is_empty() && session_exists(id))
+}
+
 /// Dock-preview glow (CHG-045 R-002): the one place design-system §3.7
 /// allows a glow — an accent shadow + border while a tab drag rests over
 /// this leaf, so the drop target is unmistakable before release.
@@ -1466,6 +1481,30 @@ mod tests {
         assert_eq!(pane1.len() + pane2.len(), 4);
     }
     #[test]
+    #[test]
+    fn startup_focus_prefers_last_then_pane_selections() {
+        let exists = |id: &str| matches!(id, "terminal-1" | "terminal-4");
+        // Last selected wins over both pane selections.
+        assert_eq!(
+            startup_focus_target(["terminal-1", "terminal-4", "terminal-1"], exists),
+            Some("terminal-1")
+        );
+        // No last selection yet: first pane, then second pane.
+        assert_eq!(
+            startup_focus_target(["", "terminal-4", "terminal-1"], exists),
+            Some("terminal-4")
+        );
+        assert_eq!(startup_focus_target(["", "", "terminal-1"], exists), Some("terminal-1"));
+        // A restored selection whose session never mounted is skipped,
+        // not focused into the void.
+        assert_eq!(
+            startup_focus_target(["terminal-9", "terminal-4", ""], exists),
+            Some("terminal-4")
+        );
+        assert_eq!(startup_focus_target(["", "terminal-9", ""], exists), None);
+        assert_eq!(startup_focus_target(["", "", ""], exists), None);
+    }
+
     fn pane_split_limits_keep_both_panes_usable() {
         // CHG-058 R-001/R-004: each direction bounds the sized pane and
         // reserves the same minimum for the other pane, so neither side

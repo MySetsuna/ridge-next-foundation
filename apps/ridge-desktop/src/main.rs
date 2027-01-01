@@ -35,7 +35,7 @@ use std::{
 use panes::{
     CloseTabFn, DockTabFn, HISTORY_TAB_ID, MEMBER_TAB_ID, MenuActionFn, Terminals, UiTab,
     ViewSlots, clamp_pane_size, dedupe_singletons, dock_target, leaf_content, pane_split_label,
-    pane_split_limits, pane_title_row, singleton_pane, tab_strip,
+    pane_split_limits, pane_title_row, singleton_pane, startup_focus_target, tab_strip,
 };
 use remote::{RemoteState, remote_panel};
 
@@ -292,8 +292,11 @@ fn build(cx: &mut zgx_desktop::WindowContext) {
     // versa, so the first drag after switching direction jumped. The
     // persisted ratio is the side-by-side width; the stacked height is
     // session-only like the direction itself.
-    let divider =
-        ui.signal(clamp_pane_size((loaded.pane_ratio as f32) * window_width, false, window_width));
+    let divider = ui.signal(clamp_pane_size(
+        (layout::sanitize_pane_ratio(loaded.pane_ratio) as f32) * window_width,
+        false,
+        window_width,
+    ));
     let divider_v = ui.signal(clamp_pane_size(320., true, f32::INFINITY));
     let panel_width = ui.signal(tok::chrome::SIDEBAR_WIDTH_DEFAULT as f32);
 
@@ -1254,6 +1257,7 @@ fn build(cx: &mut zgx_desktop::WindowContext) {
         let communion_visible = communion_visible.clone();
         let communion_placed = communion_placed.clone();
         let history_mode = history_mode.clone();
+        let gather_bounds = window_bounds.clone();
         let dock = dock.clone();
         let communion_selected_group = communion_selected_group.clone();
         let roster_prefs = roster_prefs.clone();
@@ -1262,8 +1266,12 @@ fn build(cx: &mut zgx_desktop::WindowContext) {
             dock: dock.clone(),
             split: split_on.with_untracked(|s| *s),
             pane_ratio: {
-                let px = clamp_pane_size(divider.with_untracked(|d| *d), false, window_width);
-                ((px / window_width).clamp(0.05, 0.95)) as f64
+                // Ratio against the live window width, not the width at
+                // startup: after a maximize the startup width made the
+                // persisted share far smaller than what was on screen.
+                let width = gather_bounds.with_untracked(|bounds| bounds.size.0.max(640)) as f32;
+                let px = clamp_pane_size(divider.with_untracked(|d| *d), false, width);
+                layout::sanitize_pane_ratio((px / width) as f64)
             },
             panes: {
                 let mut panes = vec![layout::PaneLayout {
@@ -1316,6 +1324,7 @@ fn build(cx: &mut zgx_desktop::WindowContext) {
         let history_mode = history_mode.clone();
         let commune_fade = commune_fade.clone();
         let communion_fade = communion_fade.clone();
+        let apply_bounds = window_bounds.clone();
         Rc::new(move |state: &LayoutState| {
             let mut first_tabs = state.panes.first().map(tabs_of).unwrap_or_default();
             let second = state.panes.get(1);
@@ -1327,10 +1336,11 @@ fn build(cx: &mut zgx_desktop::WindowContext) {
             pane2_tabs.set(second_tabs);
             pane2_selected.set(second.and_then(|p| p.selected.clone()).unwrap_or_default());
             split_on.set(state.split);
+            let width = apply_bounds.with_untracked(|bounds| bounds.size.0.max(640)) as f32;
             divider.set(clamp_pane_size(
-                (state.pane_ratio as f32) * window_width,
+                (layout::sanitize_pane_ratio(state.pane_ratio) as f32) * width,
                 false,
-                window_width,
+                width,
             ));
             commune_visible.set(state.commune_panel.visible);
             commune_placed.set(state.commune_panel.placement.is_some());
@@ -2339,20 +2349,18 @@ fn build(cx: &mut zgx_desktop::WindowContext) {
                 zgx::timer::sleep(Duration::from_millis(100)).await;
             }
             zgx::timer::sleep(Duration::from_millis(60)).await;
-            let candidates = [
-                last_terminal.borrow().clone(),
-                pane1_selected.with_untracked(|s| s.clone()),
-                pane2_selected.with_untracked(|s| s.clone()),
-            ];
-            for id in candidates {
-                if id.is_empty() {
-                    continue;
-                }
-                if let Some(session) = terminals.borrow().get(&id) {
-                    session.term.focus();
-                    println!("FOCUS terminal {id}");
-                    break;
-                }
+            let last = last_terminal.borrow().clone();
+            let first = pane1_selected.with_untracked(|s| s.clone());
+            let second = pane2_selected.with_untracked(|s| s.clone());
+            let target = startup_focus_target([&last, &first, &second], |id| {
+                terminals.borrow().contains_key(id)
+            })
+            .map(str::to_string);
+            if let Some(id) = target
+                && let Some(session) = terminals.borrow().get(&id)
+            {
+                session.term.focus();
+                println!("FOCUS terminal {id}");
             }
         });
     }

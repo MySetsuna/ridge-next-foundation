@@ -18,6 +18,22 @@
 
 use serde::{Deserialize, Serialize};
 
+/// Smallest share either split pane may take when a layout is restored
+/// or saved. A divider dragged to the pixel minimum on a narrow window
+/// used to persist as e.g. 0.1875 and then restore as a cramped 18%
+/// terminal on every later start; below this share the pane is not a
+/// usable terminal, so restore/save pull it back to the floor. The live
+/// drag itself still follows the pixel limits in the desktop adapter.
+pub const PANE_RATIO_MIN: f64 = 0.25;
+/// Mirror of [`PANE_RATIO_MIN`] for the second pane.
+pub const PANE_RATIO_MAX: f64 = 1.0 - PANE_RATIO_MIN;
+
+/// Bring a persisted pane ratio into the usable range. Non-finite
+/// values (hand-edited files) fall back to an even split.
+pub fn sanitize_pane_ratio(ratio: f64) -> f64 {
+    if ratio.is_finite() { ratio.clamp(PANE_RATIO_MIN, PANE_RATIO_MAX) } else { 0.5 }
+}
+
 /// Current layout format version. Unknown versions fall back per §3.6.
 pub const LAYOUT_VERSION: u32 = 1;
 
@@ -299,7 +315,10 @@ pub fn load(raw: &[u8]) -> LoadOutcome {
         return LoadOutcome::Default { reason: LoadFailure::Missing, raw: Vec::new() };
     }
     match serde_json::from_slice::<LayoutState>(raw) {
-        Ok(state) if state.version == LAYOUT_VERSION => LoadOutcome::Restored(Box::new(state)),
+        Ok(mut state) if state.version == LAYOUT_VERSION => {
+            state.pane_ratio = sanitize_pane_ratio(state.pane_ratio);
+            LoadOutcome::Restored(Box::new(state))
+        }
         Ok(state) => LoadOutcome::Default {
             reason: LoadFailure::UnsupportedVersion { found: state.version },
             raw: raw.to_vec(),
@@ -312,6 +331,7 @@ pub fn load(raw: &[u8]) -> LoadOutcome {
 pub fn save(state: &LayoutState) -> Vec<u8> {
     let mut pinned = state.clone();
     pinned.version = LAYOUT_VERSION;
+    pinned.pane_ratio = sanitize_pane_ratio(pinned.pane_ratio);
     // Pretty output keeps layout files diff-friendly; serialization of this
     // shape cannot fail (no maps, no custom serializers).
     serde_json::to_vec_pretty(&pinned).expect("layout serialization is infallible")
@@ -320,6 +340,31 @@ pub fn save(state: &LayoutState) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pane_ratio_floor_keeps_both_panes_usable() {
+        // The real cramped restore: 240px on a 1280 window persisted as
+        // 0.1875 and came back as an 18% terminal.
+        assert_eq!(sanitize_pane_ratio(0.1875), PANE_RATIO_MIN);
+        assert_eq!(sanitize_pane_ratio(0.9), PANE_RATIO_MAX);
+        assert_eq!(sanitize_pane_ratio(0.375), 0.375);
+        assert_eq!(sanitize_pane_ratio(f64::NAN), 0.5);
+        assert_eq!(sanitize_pane_ratio(f64::INFINITY), 0.5);
+    }
+
+    #[test]
+    fn load_and_save_pull_cramped_ratio_back_to_floor() {
+        let mut state = LayoutState::fresh();
+        state.split = true;
+        state.pane_ratio = 0.1875;
+        // Save never writes the cramped ratio back out.
+        let restored = load(&save(&state)).state();
+        assert_eq!(restored.pane_ratio, PANE_RATIO_MIN);
+        // A hand-edited / older file with the cramped ratio restores
+        // at the floor instead of the cramped share.
+        let raw = br#"{"version":1,"dock":{"items":[],"selected":null,"width":260},"split":true,"pane_ratio":0.1875,"panes":[]}"#;
+        assert_eq!(load(raw).state().pane_ratio, PANE_RATIO_MIN);
+    }
 
     fn sample_state() -> LayoutState {
         LayoutState {
